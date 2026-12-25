@@ -1,0 +1,23 @@
+#!/bin/bash
+# Keep project selection local. An empty answer stays in the current directory.
+agent=${BRIGADA_START_AGENT:-}
+skip=${HERDR_SKIP_PICKER:-}
+unset BRIGADA_START_AGENT HERDR_SKIP_PICKER BRIGADA_START_CODEX
+export SHELL=/bin/bash
+if [[ $# != 0 ]]; then exec /bin/bash "$@"; fi
+if [[ ${HERDR_SESSION:-} == brigada && ( $agent == codex || $agent == claude ) ]]; then
+    exec /bin/bash --rcfile "$HOME/.local/lib/brigada/$agent.bash" -i
+fi
+if [[ $skip != 1 && -t 0 ]]; then
+    root=${BRIGADA_PROJECTS_DIR:-$HOME/Projects}
+    while IFS= read -er -p 'Proiect sau folder (Enter = directorul curent): ' project; do
+        [[ -z $project ]] && break
+        case "$project" in
+            /*|./*|../*) folder=$project ;;
+            "~/"*) folder=$HOME/${project:2} ;;
+            *) folder=$root/$project ;;
+        esac
+        cd -- "$folder" && break
+    done
+fi
+exec /bin/bash -i

@@ -235,6 +235,9 @@ impl ClientShellState {
                 },
                 other => other,
             };
+            if self.handle_player(&event, &mut outcome) {
+                continue;
+            }
             if self.handle_machine_badge_event(&event, &mut outcome) {
                 continue;
             }
@@ -326,6 +329,8 @@ impl ClientShellState {
                         .push(ClientMessage::ClientShellFocus { focused: true });
                 }
                 RawInputEvent::OuterFocusLost => {
+                    outcome.repaint |= self.agent_press.take().is_some();
+                    outcome.repaint |= self.agent_close_hover.take().is_some();
                     outcome.repaint |= self.clear_link_hover();
                     self.outer_focused = Some(false);
                     self.release_input_leases(&mut outcome);
@@ -375,6 +380,8 @@ impl ClientShellState {
         key: crate::input::TerminalKey,
         outcome: &mut ClientShellInput,
     ) {
+        outcome.repaint |= self.agent_press.take().is_some();
+        outcome.repaint |= self.agent_close_hover.take().is_some();
         outcome.repaint |= self.clear_link_hover();
         if self.copy_operation_in_flight {
             self.copy_input_queue.push_back(key);
@@ -440,7 +447,7 @@ impl ClientShellState {
         }
     }
 
-    fn release_input_leases(&mut self, outcome: &mut ClientShellInput) {
+    pub(super) fn release_input_leases(&mut self, outcome: &mut ClientShellInput) {
         for lease in self.input_leases.remove_source(LOCAL_INPUT_SOURCE) {
             // A press that arrived as plain text (IME commits, and printable keys
             // the host sends as text) reached the pane as text, not as a key
@@ -676,7 +683,41 @@ impl ClientShellState {
                     outcome.repaint = true;
                     return None;
                 }
-                self.focused_pane_id().map(ClientInputTarget::Pane)
+                let pane_id = self.focused_pane_id()?;
+                let cut = key.code == KeyCode::F(6) && key.modifiers.is_empty();
+                let undo = matches!(key.code, KeyCode::Char('z' | 'Z'))
+                    && key.modifiers == KeyModifiers::CONTROL;
+                if self.brigada_session
+                    && (cut || undo)
+                    && self.snapshot.as_ref().is_some_and(|snapshot| {
+                        snapshot
+                            .agents
+                            .iter()
+                            .any(|a| a.pane_id == pane_id && a.agent.as_deref() == Some("codex"))
+                    })
+                {
+                    if key.kind == KeyEventKind::Press {
+                        // F7 is Codex's native Undo. Ctrl+Z would suspend it on Unix.
+                        let keys: &[_] = if undo {
+                            &[(KeyCode::F(7), KeyModifiers::empty())]
+                        } else {
+                            // Move to the end of the logical line, then cut it.
+                            &[
+                                (KeyCode::Char('e'), KeyModifiers::CONTROL),
+                                (KeyCode::Char('u'), KeyModifiers::CONTROL),
+                            ]
+                        };
+                        for &(code, modifiers) in keys {
+                            self.push_pane_key(
+                                ClientInputTarget::Pane(pane_id.clone()),
+                                crate::input::TerminalKey::new(code, modifiers),
+                                outcome,
+                            );
+                        }
+                    }
+                    return None;
+                }
+                Some(ClientInputTarget::Pane(pane_id))
             }
             ClientShellMode::Prefix => {
                 let return_mode = if self.copy_mode.as_ref().is_some_and(|copy_mode| {
@@ -993,7 +1034,7 @@ impl ClientShellState {
                 super::aggregate_navigation::online_agent_targets(
                     &self.endpoints,
                     &self.active_endpoint_id,
-                    self.config.agent_panel_sort,
+                    &self.config,
                 )
                 .get(*index)
                 .is_some()
@@ -1166,7 +1207,7 @@ impl ClientShellState {
             .map(|terminal_id| ClientInputTarget::Popup(terminal_id.clone()))
     }
 
-    fn push_pane_key(
+    pub(super) fn push_pane_key(
         &self,
         target: ClientInputTarget,
         key: crate::input::TerminalKey,

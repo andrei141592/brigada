@@ -12,6 +12,92 @@ pub(super) const REMOTE_BRIDGE_CLOCK: libc::clockid_t = libc::CLOCK_BOOTTIME;
 use super::{ClipboardCommand, ClipboardImage, ForegroundJob, ForegroundProcess, Signal};
 
 mod clipboard;
+mod codex;
+mod player;
+pub(crate) use codex::codex_counts;
+pub(crate) use player::{media_adapter, media_adapter_enabled};
+
+pub(crate) fn vox_microphone() -> Option<tokio::sync::watch::Receiver<String>> {
+    let route = std::env::var_os("BRIGADA_VOXCLI_DIR")
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join("Projects/voxcli"))
+        })?
+        .join("mic_route.py");
+    if !route.is_file() {
+        return None;
+    }
+    let (tx, rx) = tokio::sync::watch::channel(String::from("…"));
+    tokio::spawn(async move {
+        loop {
+            let mut probe = tokio::process::Command::new("/usr/bin/python3");
+            probe
+                .args([
+                    "-ISB",
+                    "-c",
+                    include_str!("../../scripts/brigada/vox-mic.py"),
+                ])
+                .stdin(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .kill_on_drop(true);
+            let label = tokio::time::timeout(std::time::Duration::from_secs(2), probe.output())
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .filter(|result| result.status.success())
+                .and_then(|result| String::from_utf8(result.stdout).ok())
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty() && s.len() <= 256 && !s.chars().any(char::is_control))
+                .unwrap_or_else(|| "Unavailable".to_owned());
+            tx.send_if_modified(|old| {
+                if *old == label {
+                    return false;
+                }
+                *old = label;
+                true
+            });
+            tokio::select! {
+                _ = tx.closed() => break,
+                _ = tokio::time::sleep(std::time::Duration::from_secs(5)) => {}
+            }
+        }
+    });
+    Some(rx)
+}
+
+/// Arm before taking the snapshot so a concurrent atomic replacement wakes the reader.
+/// Any event invalidates the whole snapshot. Dropping the future closes the watch.
+pub(crate) fn directory_change(
+    path: &std::path::Path,
+) -> std::io::Result<impl std::future::Future<Output = ()> + use<>> {
+    use std::os::{
+        fd::{AsRawFd, FromRawFd, OwnedFd},
+        unix::ffi::OsStrExt,
+    };
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes())?;
+    // SAFETY: inotify_init1 takes only flags and returns a fresh descriptor on success.
+    let raw = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
+    if raw < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: the successful call above gives us exclusive ownership.
+    let fd = unsafe { OwnedFd::from_raw_fd(raw) };
+    let mask = libc::IN_ONLYDIR
+        | libc::IN_CLOSE_WRITE
+        | libc::IN_MOVED_TO
+        | libc::IN_MOVED_FROM
+        | libc::IN_DELETE
+        | libc::IN_DELETE_SELF
+        | libc::IN_MOVE_SELF;
+    // SAFETY: fd and the NUL-terminated path remain valid throughout this call.
+    if unsafe { libc::inotify_add_watch(fd.as_raw_fd(), path.as_ptr(), mask) } < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let watch = tokio::io::unix::AsyncFd::new(fd)?;
+    Ok(async move {
+        let _ = watch.readable().await;
+    })
+}
 
 pub(crate) use super::unix_common::{
     configure_status_command, create_remote_private_dir, create_remote_ssh_config_dir,
@@ -1004,7 +1090,7 @@ fn show_desktop_notification_with_command(
     }
 
     let mut cmd = command("notify-send");
-    cmd.arg("--app-name").arg("Herdr").arg("--").arg(title);
+    cmd.arg("--app-name").arg("Brigada").arg("--").arg(title);
     if let Some(body) = body.filter(|body| !body.is_empty()) {
         cmd.arg(body);
     }
@@ -2219,7 +2305,7 @@ mod tests {
         assert!(shown);
         let args = std::fs::read_to_string(&path).expect("args file");
         let _ = std::fs::remove_file(&path);
-        assert_eq!(args, "--app-name\nHerdr\n--\n-danger\nbody\n");
+        assert_eq!(args, "--app-name\nBrigada\n--\n-danger\nbody\n");
     }
 
     #[test]

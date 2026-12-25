@@ -49,6 +49,7 @@ pub(super) fn render_expanded(
     endpoints: &[ClientShellEndpoint],
     active_endpoint_id: &ClientEndpointId,
     config: &ClientShellConfig,
+    context: &super::codex::CodexUi,
     agent_scroll: &mut usize,
     hits: &mut ShellHitMap,
 ) {
@@ -71,8 +72,20 @@ pub(super) fn render_expanded(
         agent_scroll,
         hits,
         |row| row.agent.rows.len(),
+        |row| config.is_parked(&row.endpoint_id, &row.agent.pane_id),
         |buffer, rect, row, hits| {
-            super::agent_sidebar::render_agent_row(buffer, rect, &row.agent, config);
+            super::agent_sidebar::render_agent_row(
+                buffer,
+                rect,
+                &row.agent,
+                config,
+                if row.endpoint_id.is_local() {
+                    context.sidebar_context(&row.agent.pane_id)
+                } else {
+                    Default::default()
+                },
+                config.mouse_capture && !row.stale && &row.endpoint_id == active_endpoint_id,
+            );
             if row.stale {
                 buffer.set_style(
                     rect,
@@ -115,7 +128,9 @@ impl ClientShellState {
         self.agent_scroll = super::scroll::list_scroll_start_to_reveal(
             &heights,
             &gaps,
-            body_height,
+            body_height
+                .saturating_sub(self.hits.parking_line.height)
+                .max(1),
             self.agent_scroll,
             target,
         );
@@ -156,22 +171,21 @@ fn agent_rows(
         .flatten()
         .collect::<HashMap<_, _>>();
 
-    super::aggregate_navigation::aggregate_agent_rows(
-        endpoints,
-        active_endpoint_id,
-        config.agent_panel_sort,
-    )
-    .into_iter()
-    .filter_map(|row| {
-        let key = (row.endpoint.endpoint_id.clone(), row.agent.pane_id.clone());
-        let mut agent = rendered_rows.remove(&key)?;
-        agent.focused &= row.endpoint.endpoint_id == active_endpoint_id;
-        Some(EndpointAgentRow {
-            endpoint_id: row.endpoint.endpoint_id.clone(),
-            machine_label: row.endpoint.label.to_owned(),
-            stale: row.endpoint.stale(),
-            agent,
-        })
-    })
-    .collect()
+    let mut rows =
+        super::aggregate_navigation::displayed_agents(endpoints, active_endpoint_id, config)
+            .into_iter()
+            .filter_map(|row| {
+                let key = (row.endpoint.endpoint_id.clone(), row.agent.pane_id.clone());
+                let mut agent = rendered_rows.remove(&key)?;
+                agent.focused &= row.endpoint.endpoint_id == active_endpoint_id;
+                Some(EndpointAgentRow {
+                    endpoint_id: row.endpoint.endpoint_id.clone(),
+                    machine_label: row.endpoint.label.to_owned(),
+                    stale: row.endpoint.stale(),
+                    agent,
+                })
+            })
+            .collect::<Vec<_>>();
+    super::agent_sidebar::number_duplicate_tabs(rows.iter_mut().map(|row| &mut row.agent));
+    rows
 }

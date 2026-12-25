@@ -81,28 +81,6 @@ impl ClientShellState {
         true
     }
 
-    pub(super) fn handle_endpoint_agent_click(
-        &mut self,
-        point: (u16, u16),
-        outcome: &mut ClientShellInput,
-    ) -> bool {
-        let Some((endpoint_id, pane_id)) = self
-            .hits
-            .endpoint_agents
-            .iter()
-            .find(|(rect, _, _)| super::contains(*rect, point))
-            .map(|(_, endpoint_id, pane_id)| (endpoint_id.clone(), pane_id.clone()))
-        else {
-            return false;
-        };
-        self.focus_or_activate(
-            endpoint_id,
-            ClientEndpointFocusTarget::Pane(pane_id),
-            outcome,
-        );
-        true
-    }
-
     pub(super) fn handle_endpoint_navigation(
         &mut self,
         action: crate::input::KeybindAction,
@@ -173,7 +151,7 @@ impl ClientShellState {
             let agents = super::aggregate_navigation::online_agent_targets(
                 &self.endpoints,
                 &self.active_endpoint_id,
-                self.config.agent_panel_sort,
+                &self.config,
             );
             if agents.is_empty() {
                 return true;

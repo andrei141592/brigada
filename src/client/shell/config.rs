@@ -142,10 +142,12 @@ impl ClientShellConfig {
             sidebar_start_collapsed: config.ui.sidebar_start_collapsed,
             sidebar_collapsed_mode: config.ui.sidebar_collapsed_mode,
             mobile_width_threshold: config.ui.mobile_width_threshold,
+            player_enabled: false,
             tab_bar_position: config.ui.tab_bar_position,
             hide_tab_bar_when_single_tab: config.ui.hide_tab_bar_when_single_tab,
             spaces: config.ui.sidebar.spaces.clone(),
             agents: config.ui.sidebar.agents.clone(),
+            grouped_ranks: HashMap::new(),
             agent_panel_sort: config.ui.agent_panel_sort,
             status_indicators: config.ui.status_indicators,
             sound_enabled: config.ui.sound.enabled,
@@ -413,13 +415,17 @@ impl ClientShellConfig {
         tab_count: usize,
         sidebar_width: u16,
     ) -> ClientShellLayout {
+        // Reserve one non-interactive line below the player when the PTY still fits.
+        let terminal_top =
+            |header: u16| header + u16::from(self.player_enabled && rows > header + 1);
         if cols <= self.mobile_width_threshold {
             let header_height = rows.min(2);
+            let top = terminal_top(header_height);
             return ClientShellLayout {
                 sidebar: Rect::default(),
                 tab_bar: Rect::default(),
                 mobile_header: Rect::new(0, 0, cols, header_height),
-                pane_surface: Rect::new(0, header_height, cols, rows.saturating_sub(header_height)),
+                pane_surface: Rect::new(0, top, cols, rows.saturating_sub(top)),
             };
         }
 
@@ -438,17 +444,18 @@ impl ClientShellConfig {
         }
         .min(cols.saturating_sub(1));
         let main = Rect::new(sidebar_width, 0, cols.saturating_sub(sidebar_width), rows);
-        let show_tab_bar = rows > 1 && !(self.hide_tab_bar_when_single_tab && tab_count == 1);
+        let show_tab_bar = rows > 1
+            && (self.player_enabled || !(self.hide_tab_bar_when_single_tab && tab_count == 1));
         let tab_height = u16::from(show_tab_bar);
-        let (tab_bar, pane_surface) = match self.tab_bar_position {
+        let top = terminal_top(tab_height);
+        let (tab_bar, pane_surface) = match if self.player_enabled {
+            TabBarPositionConfig::Top
+        } else {
+            self.tab_bar_position
+        } {
             TabBarPositionConfig::Top => (
                 Rect::new(main.x, 0, main.width, tab_height),
-                Rect::new(
-                    main.x,
-                    tab_height,
-                    main.width,
-                    rows.saturating_sub(tab_height),
-                ),
+                Rect::new(main.x, top, main.width, rows.saturating_sub(top)),
             ),
             TabBarPositionConfig::Bottom => (
                 Rect::new(

@@ -681,6 +681,33 @@ impl ClientShellState {
     /// Hit-test order determines which overlapping control receives the event;
     /// the sidebar toggle takes precedence over the agent scrollbar beneath it.
     pub(super) fn handle_mouse(&mut self, mouse: MouseEvent, outcome: &mut ClientShellInput) {
+        let hover = if mouse.kind == MouseEventKind::Moved && self.overlay.is_none() {
+            let point = (mouse.column, mouse.row);
+            self.agent_close_row_at(point)
+                .filter(|row| {
+                    let button = super::agent_sidebar::agent_close_button(*row);
+                    mouse.column >= button.x.saturating_sub(2) && mouse.row.abs_diff(button.y) <= 1
+                })
+                .map(|row| {
+                    (
+                        row,
+                        !super::contains(self.hits.sidebar_toggle, point)
+                            && super::contains(
+                                super::agent_sidebar::agent_close_button(row),
+                                point,
+                            ),
+                    )
+                })
+        } else {
+            None
+        };
+        if self.agent_close_hover != hover {
+            self.agent_close_hover = hover;
+            outcome.repaint = true;
+        }
+        if self.handle_agent_release(mouse, outcome) {
+            return;
+        }
         self.update_link_hover(mouse, outcome);
         let point = (mouse.column, mouse.row);
         if self.mode == ClientShellMode::Navigate
@@ -1895,6 +1922,17 @@ impl ClientShellState {
                     outcome,
                 );
             }
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+                if super::contains(self.hits.projects_body, point) =>
+            {
+                if let Some(projects) = self.quota.as_mut().and_then(|q| q.projects.as_mut()) {
+                    projects.scroll(
+                        mouse.kind == MouseEventKind::ScrollDown,
+                        self.hits.projects_body.height,
+                    );
+                    outcome.repaint = true;
+                }
+            }
             MouseEventKind::ScrollUp if super::contains(self.hits.agent_body, point) => {
                 let next = self.agent_scroll.saturating_sub(1);
                 if next != self.agent_scroll {
@@ -1940,6 +1978,9 @@ impl ClientShellState {
                 self.workspace_press = None;
                 self.tab_press = None;
                 self.chrome_drag = None;
+                if self.click_stop(point, outcome) {
+                    return;
+                }
                 // The toggle is painted over the agent scrollbar's last cell.
                 if super::contains(self.hits.sidebar_toggle, point) {
                     self.sidebar_collapsed = !self.sidebar_collapsed;
@@ -2046,6 +2087,20 @@ impl ClientShellState {
                     outcome.repaint = true;
                     return;
                 }
+                let week = super::contains(self.hits.projects_week, point);
+                if week || super::contains(self.hits.projects_today, point) {
+                    if let Some(projects) = self.quota.as_mut().and_then(|q| q.projects.as_mut()) {
+                        projects.select(week);
+                        outcome.repaint = true;
+                    }
+                    return;
+                }
+                if super::contains(self.hits.quota_refresh, point) {
+                    if let Some(quota) = &mut self.quota {
+                        outcome.repaint |= quota.request_refresh();
+                    }
+                    return;
+                }
                 if super::contains(self.hits.new_workspace, point) {
                     self.record_binding(
                         crate::input::KeybindMatch::Action(
@@ -2055,7 +2110,9 @@ impl ClientShellState {
                     );
                     return;
                 }
-                if super::contains(self.hits.new_tab, point) {
+                if super::contains(self.hits.new_tab, point)
+                    || super::contains(self.hits.new_agent, point)
+                {
                     self.record_binding(
                         crate::input::KeybindMatch::Action(crate::input::KeybindAction::NewTab),
                         outcome,
@@ -2141,22 +2198,7 @@ impl ClientShellState {
                     self.tab_press = Some(tab_press);
                     return;
                 }
-                if self.handle_endpoint_agent_click(point, outcome) {
-                    return;
-                }
-                let agent_pane_id = self
-                    .hits
-                    .agents
-                    .iter()
-                    .find(|(rect, _)| super::contains(*rect, point))
-                    .map(|(_, pane_id)| pane_id.clone());
-                if let Some(pane_id) = agent_pane_id {
-                    self.push_endpoint_method(
-                        crate::api::schema::Method::PaneFocus(crate::api::schema::PaneTarget {
-                            pane_id,
-                        }),
-                        outcome,
-                    );
+                if self.begin_agent_press(point, outcome) {
                     return;
                 }
                 let scrollbar_hit = self
@@ -2338,7 +2380,7 @@ impl ClientShellState {
     fn pane_mouse_position(&self, hit: &PaneHit, mouse: MouseEvent) -> ClientMousePosition {
         let cell = ClientMousePosition::Cell {
             column: mouse.column.saturating_sub(hit.inner_rect.x),
-            row: mouse.row.saturating_sub(hit.inner_rect.y),
+            row: self.codex_mouse_row(hit, mouse.row.saturating_sub(hit.inner_rect.y)),
         };
         if hit.sgr_pixel_mouse && hit.pixel_width > 0 && hit.pixel_height > 0 {
             self.host_mouse_pixels

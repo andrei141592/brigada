@@ -55,6 +55,12 @@ impl ClientShellState {
                     == Some(ClientEndpointStatus::Online)
         });
         let mut render_state = render::ShellRenderState {
+            context: &self.codex,
+            player: self.player.as_ref(),
+            quota: self
+                .quota
+                .as_ref()
+                .filter(|_| self.mode != ClientShellMode::Navigate),
             machine_diagnostics: &self.machine_diagnostics,
             endpoints: &self.endpoints,
             active_endpoint_id: &self.active_endpoint_id,
@@ -211,6 +217,12 @@ impl ClientShellState {
             snapshot,
             &self.config,
             render::ShellRenderState {
+                context: &self.codex,
+                player: self.player.as_ref(),
+                quota: self
+                    .quota
+                    .as_ref()
+                    .filter(|_| self.mode != ClientShellMode::Navigate),
                 machine_diagnostics: &self.machine_diagnostics,
                 endpoints: &self.endpoints,
                 active_endpoint_id: &self.active_endpoint_id,
@@ -235,6 +247,21 @@ impl ClientShellState {
                 workspace_drop_indicator_row,
             },
         );
+        self.paint_codex_questions(&mut buffer);
+        self.paint_agent_drop(&mut buffer);
+        if let Some((row, over_button)) = self.agent_close_hover {
+            if self.overlay.is_none() && self.agent_close_row_at((row.x, row.y)) == Some(row) {
+                self.hits.agent_close = super::agent_sidebar::render_close_hover(
+                    &mut buffer,
+                    row,
+                    over_button,
+                    self.hits.sidebar_toggle,
+                    &self.config.palette,
+                );
+            } else {
+                self.agent_close_hover = None;
+            }
+        }
         self.hits.panes = surface
             .panes
             .iter()
@@ -344,6 +371,8 @@ impl ClientShellState {
             frame.cells[start..start + usize::from(bar.width)].to_vec()
         });
         blit_pane_surface(&mut frame, &surface.frame, layout.pane_surface);
+        self.draw_codex_context(&mut frame, layout.pane_surface);
+        self.hits.stop = self.draw_stop(&mut frame, layout.pane_surface);
         restore_mode_bar(&mut frame, mode_bar, mode_bar_cells.as_deref());
         let mut occlusion = crate::kitty_graphics::surface::Occlusion::default();
         let has_selection = self
@@ -641,6 +670,18 @@ impl ClientShellState {
         restore_mode_bar(&mut frame, mode_bar, mode_bar_cells.as_deref());
         if let Some(bar) = mode_bar {
             occlusion.cover(bar);
+        }
+        if self.overlay.is_none()
+            && self.mode == ClientShellMode::Terminal
+            && self.hits.popup.is_none()
+        {
+            if let Some(player) = self.player.as_ref().filter(|p| p.has_catalog_panel()) {
+                let mut composed = frame.to_ratatui_buffer()?;
+                let panel =
+                    player.draw_catalog(&mut composed, &mut self.hits.player, &self.config.palette);
+                occlusion.cover(panel);
+                frame.replace_from_ratatui_buffer_preserving_effects(&composed, None);
+            }
         }
         if let Some(overlay) = self.overlay.as_ref() {
             let mut composed = frame.to_ratatui_buffer()?;

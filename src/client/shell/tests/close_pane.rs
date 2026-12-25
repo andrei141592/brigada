@@ -290,3 +290,26 @@ fn ordinary_pane_close_stays_immediate_with_another_pane() {
         assert!(state.overlay.is_none());
     }
 }
+
+#[test]
+fn agent_header_plus_uses_new_tab_and_leaves_sort_separate() {
+    let mut state = close_state(false, 1);
+    state.config.prompt_new_tab_name = false;
+    let frame = state.compose(106, 30).unwrap();
+    let plus = state.hits.new_agent;
+    assert!(!plus.is_empty());
+    assert!(plus.right() < state.hits.agent_sort_toggle.x);
+    assert_eq!(
+        frame.cells[(plus.y * frame.width + plus.x) as usize].symbol,
+        "+"
+    );
+    let outcome = click(&mut state, plus);
+    let [ClientShellAction::Endpoint { request, .. }] = &outcome.actions[..] else {
+        panic!("expected a new tab");
+    };
+    assert!(matches!(&request.method, Method::TabCreate(target)
+        if target.workspace_id.as_deref() == Some("ws_1") && target.focus));
+    state.config.mouse_capture = false;
+    state.compose(106, 30).unwrap();
+    assert!(state.hits.new_agent.is_empty());
+}

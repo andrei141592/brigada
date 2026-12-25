@@ -2,6 +2,41 @@
 
 Terminal based agent runtime for coding agents.
 
+## Brigada Linux fork
+
+Read [.agents/skills/brigada/SKILL.md](.agents/skills/brigada/SKILL.md) and
+[scripts/brigada/README.md](scripts/brigada/README.md) for fork setup,
+configuration and recovery. Start with `scripts/brigada/manage.py doctor --build`.
+The upstream README describes Herdr. Use the Brigada launcher for this fork.
+
+## Brigada on Nexus (local fork only)
+
+Preserve the live Brigada session, including the agent editing this repository.
+Never stop, replace or restart its server, run a live handoff, or close agent
+panes to apply a change without Andrei's explicit permission for that operation.
+Permission to refresh the UI covers only detaching and reattaching the client.
+When agent state is unknown, assume work is in progress. Never bypass the
+launcher with a direct binary, API request, signal or another session command.
+Disposable test sessions created by the agent in isolated XDG directories are
+separate and must be cleaned up.
+
+For UI changes check `brigada reload-ui --status`, then use
+`brigada reload-ui --build` after testing. If unavailable or incompatible,
+leave the live server and agents alone and explain the blocker. Verify the
+server and active pane/terminal IDs are unchanged. See
+[scripts/brigada/README.md](scripts/brigada/README.md) for the launcher and
+isolated test. This rule also applies to agents running inside Brigada.
+
+For local work on Nexus, run `scripts/brigada/dev.py RECIPE [ARGS...]`
+instead of launching concurrent builds. It calls the original just recipe
+with bounded parallelism. `scripts/brigada/dev.py ui-check` runs the client
+tests, architecture checks, render scaling benchmark, optimized build and
+isolated UI test in sequence. Keep all other applicable checks, including
+`scripts/brigada/dev.py check` before committing and the original release
+checks for release work. Never substitute ui-check for check. After a
+successful UI validation use the launcher as above. Prefer existing theme
+and sidebar settings for configuration-only changes. See scripts/brigada/README.md.
+
 ## Scope and Audience
 
 These instructions are layered.

@@ -43,6 +43,12 @@ rustPlatform.buildRustPackage {
         ../crates
         ../distribution/install.ps1
         ../docs/next/api/herdr-api.schema.json
+        ../scripts/brigada/codex-context.py
+        ../scripts/brigada/codex-usage.py
+        ../scripts/brigada/music.py
+        ../scripts/brigada/player.py
+        ../scripts/brigada/vox-mic.py
+        ../scripts/brigada/ytmd.py
         ../src
         ../vendor/libghostty-vt
         ../vendor/libghostty-vt.vendor.json

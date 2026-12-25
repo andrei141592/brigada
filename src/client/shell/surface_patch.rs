@@ -60,7 +60,9 @@ fn fast_path_blocker(
 ) -> Option<&'static str> {
     if state.mode != ClientShellMode::Terminal {
         Some("client_surface_patch.fallback.mode")
-    } else if state.overlay.is_some() {
+    } else if state.overlay.is_some()
+        || state.player.as_ref().is_some_and(|p| p.has_catalog_panel())
+    {
         Some("client_surface_patch.fallback.overlay")
     } else if state.endpoint_error.is_some() {
         Some("client_surface_patch.fallback.endpoint_error")
@@ -176,7 +178,7 @@ impl ClientShellState {
             let (cols, rows) = self.last_composed_size.unwrap_or_default();
             self.layout(cols, rows).pane_surface
         });
-        let composed_patch = fast_path_area.map(|area| ClientComposedSurfacePatch {
+        let mut composed_patch = fast_path_area.map(|area| ClientComposedSurfacePatch {
             rows: patch
                 .rows
                 .iter()
@@ -197,12 +199,20 @@ impl ClientShellState {
                 }),
         });
         if let Some(area) = fast_path_area {
+            // A partial overwrite of the inserted suffix must restore the raw
+            // row, including when the status line disappears or moves.
+            let had_context = self.touches_codex_context(&patch);
             let applied = self
                 .pane_surface
                 .as_mut()
                 .is_some_and(|surface| apply_patch_to_surface(surface, &patch));
             if !applied {
                 return ClientPaneSurfacePatchOutcome::Rejected;
+            }
+            if had_context || self.touches_codex_context(&patch) || self.touches_prompt(&patch) {
+                composed_patch = None;
+            } else if let Some(cursor) = composed_patch.as_mut().and_then(|p| p.cursor.as_mut()) {
+                self.project_codex_cursor(cursor, area);
             }
             for updated in &patch.panes {
                 let Some(hit) = self

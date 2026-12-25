@@ -1,0 +1,86 @@
+stare,fișier,schimbare
+modificat,AGENTS.md,Protecția sesiunii live și fluxul local de verificare
+modificat,Cargo.toml,Activarea funcției parsing din time
+modificat,nix/package.nix,Include cele șase scripturi Brigada necesare compilării Rust
+modificat,src/app/agent_resume.rs,Omiterea selectorului la reluarea unui agent salvat
+modificat,src/app/api/worktrees.rs,Mesaje Brigada pentru operațiile Git worktree
+modificat,src/app/api/worktrees/deferred.rs,Mesaj pentru operații worktree amânate
+modificat,src/app/api/worktrees/reads.rs,Mesaje la citirea stării worktree
+modificat,src/app/mod.rs,Mesaje despre setări care cer repornirea Brigada
+modificat,src/client/mod.rs,Pornirea și actualizarea integrărilor din client
+modificat,src/client/shell.rs,Înregistrarea modulelor noi ale interfeței
+modificat,src/client/shell/actions.rs,Navigare între agenți în ordinea afișată
+modificat,src/client/shell/agent_sidebar.rs,"Antet, parcare, numerotare, procent, comprimări și închidere"
+modificat,src/client/shell/aggregate_navigation.rs,Ordinea manuală în lista conexiunilor agregate
+modificat,src/client/shell/composition.rs,Compoziția indicatorilor și a comenzilor interactive
+modificat,src/client/shell/config.rs,Geometria playerului și ordinea grupată
+modificat,src/client/shell/context_menu.rs,Denumirea meniului contextual
+modificat,src/client/shell/endpoint_agents.rs,"Agenți pe mai multe conexiuni, marcaje locale și derulare"
+modificat,src/client/shell/endpoint_navigation.rs,Navigarea pe conexiuni respectă configurația listei
+modificat,src/client/shell/endpoint_sidebar.rs,Transmiterea contextului în bara conexiunilor
+modificat,src/client/shell/input.rs,Rutarea tastelor Codex și a comenzilor playerului
+modificat,src/client/shell/machine_diagnostics.rs,Comenzi de diagnostic cu lansatorul Brigada
+modificat,src/client/shell/mobile.rs,Ordinea agenților în modul compact
+modificat,src/client/shell/mouse.rs,"Clicuri, tragere, Stop și derularea proiectelor"
+modificat,src/client/shell/render.rs,Desenarea playerului și adaptarea antetului compact
+modificat,src/client/shell/settings_overlay.rs,Eticheta Brigada în setări
+modificat,src/client/shell/sidebar.rs,Alternarea între AI Quota și spații
+modificat,src/client/shell/state.rs,Starea clientului și zonele interactive
+modificat,src/client/shell/surface_patch.rs,"Redesenarea parțială, poziția cursorului și suprapunerea catalogului"
+modificat,src/client/shell/tests/agents_worktrees_notifications.rs,Teste pentru acțiunile din lista de agenți
+modificat,src/client/shell/tests/close_pane.rs,Test pentru separarea butonului plus de sortare
+modificat,src/client/shell/tests/endpoints.rs,"Teste pentru focus, editare, imagini, întrebări, Stop și parcare"
+modificat,src/client/shell/worktree_overlays.rs,Textul confirmării de închidere a spațiului worktree
+modificat,src/client/shell/worktrees.rs,Mesajele clientului la gestionarea worktree
+modificat,src/platform/linux.rs,Monitorizarea consumului și a microfonului pe Linux
+modificat,src/platform/linux/shutdown.rs,Identitatea Brigada la oprire
+modificat,src/platform/mod.rs,Interfața comună pentru integrările platformei
+modificat,src/ui/onboarding.rs,Titlul inițial Brigada
+modificat,src/ui/sidebar.rs,Stil pe câmp și spațiu rezervat procentului
+modificat,src/ui/sidebar/tokens.rs,Adaptarea testului de formatare a câmpurilor
+nou,scripts/brigada/README.md,"Ghid tehnic de instalare, operare și testare"
+nou,scripts/brigada/claude.bash,Inițializarea Claude Code
+nou,scripts/brigada/codex-context.py,"Citirea contextului, comprimărilor și întrebărilor locale"
+nou,scripts/brigada/codex-usage.py,Raport Codex pe proiecte și consum în ultimele patru ore
+nou,scripts/brigada/codex.bash,Lansarea Codex în Foot
+nou,scripts/brigada/dev.py,Compilare incrementală și verificări cu resurse limitate
+nou,scripts/brigada/fresh-instructions.md,Instrucțiuni pentru înlocuirea conversației la cerere
+nou,scripts/brigada/fresh.py,"Verificarea sursei, destinației și finalizarea transferului"
+nou,scripts/brigada/install-search.sh,Instalarea opțională a căutării muzicale
+nou,scripts/brigada/install-ytmd.sh,Instalarea și configurarea YouTube Music Desktop
+nou,scripts/brigada/launcher,Sesiune separată și protecția comenzilor de oprire
+nou,scripts/brigada/music.py,"Căutare, liste și favorite locale"
+nou,scripts/brigada/player.py,Adaptor audio pentru sursele de redare
+nou,scripts/brigada/project-shell.patch,Pornirea directă a agentului ales din selectorul extern
+nou,scripts/brigada/test-codex.sh,Scenarii izolate de interacțiune și transfer
+nou,scripts/brigada/test-context.py,Teste pentru asocierea și citirea conversațiilor
+nou,scripts/brigada/test-dev.py,Teste pentru comenzile de compilare
+nou,scripts/brigada/test-fresh.py,Teste pentru protecțiile transferului
+nou,scripts/brigada/test-live.sh,Verificarea interfeței într-o sesiune izolată
+nou,scripts/brigada/test-music.py,Teste pentru biblioteca muzicală și căutare
+nou,scripts/brigada/test-player.py,Teste pentru adaptorul audio
+nou,scripts/brigada/test-player.sh,Testarea playerului în terminal
+nou,scripts/brigada/test-restore.sh,Regresie pentru reluarea unui agent prin selector
+nou,scripts/brigada/test-super-v.lua,Testarea regulii externe de lipire
+nou,scripts/brigada/test-usage.py,Teste pentru calculul consumului local
+nou,scripts/brigada/ui.py,"Controlul clientului, verificarea binarului și revenirea la versiunea anterioară"
+nou,scripts/brigada/vox-mic.py,Identificarea sursei de dictare VoxCLI
+nou,scripts/brigada/ytmd.py,Comunicarea cu YouTube Music Desktop
+nou,src/client/shell/agent_drag.rs,"Tragerea, parcarea și restaurarea ordinii agenților"
+nou,src/client/shell/agent_stop.rs,Poziționarea și activarea butonului Stop
+nou,src/client/shell/codex.rs,"Proiecția promptului, întrebărilor, contextului și cursorului"
+nou,src/client/shell/player/catalog.rs,Navigarea în catalog și gestionarea listelor
+nou,src/client/shell/player/draw.rs,Desenarea comenzilor audio
+nou,src/client/shell/player/mod.rs,Starea și comenzile playerului
+nou,src/client/shell/quota.rs,"Afișarea cotelor, estimărilor, istoricului zilnic și microfonului"
+nou,src/client/shell/quota/projects.rs,Agregarea și derularea consumului pe proiecte
+nou,src/platform/linux/codex.rs,Monitorizarea locală a conversațiilor
+nou,src/platform/linux/player.rs,Conectarea adaptorului audio sau pluginului extern
+nou,.agents/skills/brigada/SKILL.md,Instrucțiuni pentru agenți de la instalare până la recuperare
+nou,.agents/skills/brigada/agents/openai.yaml,Identificarea skill-ului în interfața Codex
+nou,BRIGADA.md,Schimbări față de ultima publicare și puncte de intrare pentru agenți
+nou,scripts/brigada/brigada-project-shell,Selector portabil de proiecte și lansarea directă a agentului
+nou,scripts/brigada/diferente.csv,Inventarul fișierelor modificate sau adăugate
+nou,scripts/brigada/manage.py,"Instalare Linux, diagnostic și configurare reversibilă TOML și JSON"
+nou,scripts/brigada/test-install.sh,Instalare și pornire într-un HOME gol cu tmux
+nou,scripts/brigada/test-manage.py,"Teste de restaurare, permisiuni, diagnostic și refuz al conflictelor"

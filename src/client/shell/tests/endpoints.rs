@@ -334,7 +334,7 @@ fn machine_badge_retries_and_reports_the_fresh_diagnostic() {
     assert!(notice.body.contains("Permission denied"));
     assert!(notice
         .title
-        .contains("herdr machine reconnect 0123456789abcdef0123456789abcdef"));
+        .contains("brigada machine reconnect 0123456789abcdef0123456789abcdef"));
     state.set_machine_diagnostic(&id, "a later background failure".into());
     state.report_machine_retry(&id);
     assert!(
@@ -366,12 +366,12 @@ fn active_retry_failure_preserves_diagnostic_and_presentation_freeze() {
         (
             ClientEndpointStatus::Attention,
             "Permission denied (keyboard-interactive)",
-            "herdr machine reconnect",
+            "brigada machine reconnect",
         ),
         (
             ClientEndpointStatus::Reconnecting,
             "connection refused",
-            "herdr machine status",
+            "brigada machine status",
         ),
     ] {
         for previous in [
@@ -710,7 +710,7 @@ fn agent_navigation_keeps_scroll_when_target_is_visible() {
     let targets = super::super::aggregate_navigation::online_agent_targets(
         &state.endpoints,
         &state.active_endpoint_id,
-        state.config.agent_panel_sort,
+        &state.config,
     );
     let index = targets
         .iter()
@@ -734,12 +734,18 @@ fn switching_machines_preserves_aggregate_agent_scroll_and_visible_rows() {
             .iter()
             .find(|(_, endpoint, _)| endpoint == &endpoint_id)
             .expect("destination agent remains visible");
-        let click = state.handle_raw_events(vec![RawInputEvent::Mouse(MouseEvent {
-            kind: MouseEventKind::Down(MouseButton::Left),
-            column: rect.x + 2,
-            row: rect.y,
-            modifiers: KeyModifiers::NONE,
-        })]);
+        let mouse = |kind| {
+            RawInputEvent::Mouse(MouseEvent {
+                kind,
+                column: rect.x + 2,
+                row: rect.y,
+                modifiers: KeyModifiers::NONE,
+            })
+        };
+        let click = state.handle_raw_events(vec![
+            mouse(MouseEventKind::Down(MouseButton::Left)),
+            mouse(MouseEventKind::Up(MouseButton::Left)),
+        ]);
         assert!(matches!(
             click.actions.as_slice(),
             [ClientShellAction::ActivateEndpoint {
@@ -781,12 +787,22 @@ fn local_agent_click_can_cancel_a_pending_remote_switch() {
             .find(|(_, endpoint, _)| endpoint.is_local())
             .unwrap()
             .clone();
-        let outcome = state.handle_raw_events(vec![RawInputEvent::Mouse(MouseEvent {
-            kind: MouseEventKind::Down(MouseButton::Left),
-            column: rect.x + 2,
-            row: rect.y,
-            modifiers: KeyModifiers::NONE,
-        })]);
+        let outcome = state.handle_raw_events(
+            [
+                MouseEventKind::Down(MouseButton::Left),
+                MouseEventKind::Up(MouseButton::Left),
+            ]
+            .into_iter()
+            .map(|kind| {
+                RawInputEvent::Mouse(MouseEvent {
+                    kind,
+                    column: rect.x + 2,
+                    row: rect.y,
+                    modifiers: KeyModifiers::NONE,
+                })
+            })
+            .collect(),
+        );
         assert!(
             matches!(outcome.actions.as_slice(), [ClientShellAction::ActivateEndpoint {
             endpoint_id: ClientEndpointId::Local,
@@ -3019,4 +3035,467 @@ fn navigator_foreign_workspace_heading_keeps_the_workspace_target() {
             target: Some(ClientEndpointFocusTarget::Workspace(workspace_id)),
         }] if activated == &endpoint_id && workspace_id == "ws_1"
     ));
+}
+
+#[test]
+fn agent_close_is_only_available_on_the_active_machine() {
+    let (mut state, remote) = state_with_scrollable_agents();
+    let frame = state.compose(100, 28).unwrap();
+    for endpoint in [ClientEndpointId::Local, remote] {
+        let (rect, _, pane_id) = state
+            .hits
+            .endpoint_agents
+            .iter()
+            .find(|(_, id, _)| id == &endpoint)
+            .unwrap()
+            .clone();
+        let column = rect.right() - 2;
+        assert_ne!(
+            frame.cells[(rect.y * frame.width + column) as usize].symbol,
+            "✓"
+        );
+        let mouse = |kind| {
+            RawInputEvent::Mouse(MouseEvent {
+                kind,
+                column,
+                row: rect.y,
+                modifiers: KeyModifiers::NONE,
+            })
+        };
+        state.handle_raw_events(vec![mouse(MouseEventKind::Moved)]);
+        let frame = state.compose(100, 28).unwrap();
+        assert_eq!(
+            frame.cells[(rect.y * frame.width + column) as usize].symbol == "✓",
+            endpoint.is_local()
+        );
+        let result = state.handle_raw_events(vec![
+            mouse(MouseEventKind::Down(MouseButton::Left)),
+            mouse(MouseEventKind::Up(MouseButton::Left)),
+        ]);
+        if endpoint.is_local() {
+            assert!(
+                matches!(result.actions.as_slice(), [ClientShellAction::Endpoint { request, .. }]
+                if matches!(&request.method, crate::api::schema::Method::PaneClose(target) if target.pane_id == pane_id))
+            );
+        } else {
+            assert!(
+                matches!(result.actions.as_slice(), [ClientShellAction::ActivateEndpoint { endpoint_id, .. }]
+                if endpoint_id == &endpoint)
+            );
+        }
+    }
+}
+
+#[test]
+fn brigada_f6_and_ctrl_z_edit_only_the_focused_codex_line() {
+    use crate::input::TerminalKey;
+    use crate::protocol::ClientPaneInputEvent;
+    use crossterm::event::KeyCode;
+    for (brigada, kind, pane, cut) in [
+        (true, "codex", "pane_1", true),
+        (false, "codex", "pane_1", false),
+        (true, "pi", "pane_1", false),
+        (true, "codex", "pane_2", false),
+    ] {
+        let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+        state.brigada_session = brigada;
+        let mut snap = snapshot();
+        let mut a = agent("test", AgentStatus::Working, 1);
+        a.agent = Some(kind.into());
+        a.pane_id = pane.into();
+        snap.agents.push(a);
+        state.set_snapshot(Box::new(snap));
+        let f8 = state.handle_input_bytes(b"\x1b[19~");
+        assert!(matches!(f8.requests.as_slice(),
+            [ClientMessage::ClientShellPaneInput { events, .. }]
+                if events.as_slice() == [ClientPaneInputEvent::from_terminal_key(
+                    TerminalKey::new(KeyCode::F(8), KeyModifiers::empty())).unwrap()]
+        ));
+        let undo = state.handle_input_bytes(b"\x1a");
+        let [ClientMessage::ClientShellPaneInput { pane_id, events }] = &undo.requests[..] else {
+            panic!("expected one input batch: {:?}", undo.requests)
+        };
+        assert_eq!(pane_id, "pane_1");
+        let expected = if cut {
+            TerminalKey::new(KeyCode::F(7), KeyModifiers::empty())
+        } else {
+            TerminalKey::new(KeyCode::Char('z'), KeyModifiers::CONTROL)
+        };
+        assert_eq!(
+            events.as_slice(),
+            &[ClientPaneInputEvent::from_terminal_key(expected).unwrap()]
+        );
+        let result = state.handle_input_bytes(b"\x1b[17~");
+        let [ClientMessage::ClientShellPaneInput { pane_id, events }] = &result.requests[..] else {
+            panic!("expected one input batch: {:?}", result.requests)
+        };
+        assert_eq!(pane_id, "pane_1");
+        if cut {
+            let expected = ['e', 'u'].map(|c| {
+                ClientPaneInputEvent::from_terminal_key(TerminalKey::new(
+                    KeyCode::Char(c),
+                    KeyModifiers::CONTROL,
+                ))
+                .unwrap()
+            });
+            assert_eq!(events.as_slice(), expected.as_slice());
+            assert!(state
+                .handle_input_bytes(b"\x1b[17;1:2~")
+                .requests
+                .is_empty());
+            assert!(state
+                .handle_input_bytes(b"\x1b[17;1:3~")
+                .requests
+                .is_empty());
+        } else {
+            assert_eq!(events.len(), 1);
+        }
+    }
+}
+
+#[test]
+fn brigada_codex_opens_question_once_without_answering() {
+    use crate::input::TerminalKey;
+    use crate::protocol::ClientPaneInputEvent;
+    use ratatui::style::Modifier;
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    state.brigada_session = true;
+    let mut snap = snapshot();
+    let mut a = agent("test", AgentStatus::Working, 1);
+    a.agent = Some("codex".into());
+    snap.agents.push(a);
+    state.set_snapshot(Box::new(snap));
+    let mut view = surface();
+    let buffer = Buffer::with_lines(["  ? 2 questions · 15s", "    ⇧← to answer", "› "]);
+    view.frame = FrameData::from_ratatui_buffer_with_hyperlinks(&buffer, None, &[]);
+    let width = view.frame.width;
+    view.panes[0].inner_rect = SurfaceRect {
+        x: 0,
+        y: 0,
+        width,
+        height: 3,
+    };
+    view.panes[0].rect = view.panes[0].inner_rect;
+    view.panes[0].alternate_screen_active = true;
+    state.set_pane_surface(view.clone());
+    let mut outcome = ClientShellInput::default();
+    state.tick_codex(&mut outcome);
+    assert!(outcome.requests.is_empty());
+    view.frame.cells[2].modifier = Modifier::DIM.bits();
+    for i in [4, usize::from(width) + 4] {
+        view.frame.cells[i].modifier = Modifier::BOLD.bits();
+    }
+    view.surface_revision += 1;
+    state.set_pane_surface(view);
+    state.mode = ClientShellMode::Copy;
+    state.tick_codex(&mut outcome);
+    assert!(outcome.requests.is_empty());
+    state.mode = ClientShellMode::Terminal;
+    state.tick_codex(&mut outcome);
+    state.tick_codex(&mut outcome);
+    assert!(
+        matches!(outcome.requests.as_slice(),[ClientMessage::ClientShellPaneInput{pane_id,events}] if pane_id=="pane_1" && events.as_slice()==[ClientPaneInputEvent::from_terminal_key(TerminalKey::new(KeyCode::Left,KeyModifiers::SHIFT)).unwrap()])
+    );
+}
+
+#[test]
+fn brigada_codex_cursor_stays_on_input_across_full_and_retained_redraws() {
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    state.brigada_session = true;
+    state.config.player_enabled = true;
+    let mut snap = snapshot();
+    let mut a = agent("test", AgentStatus::Working, 1);
+    a.agent = Some("codex".into());
+    snap.agents.push(a);
+    state.set_snapshot(Box::new(snap));
+    let mut view = surface();
+    let buffer = Buffer::with_lines([
+        "output",
+        "",
+        "› draft",
+        "",
+        "  continued",
+        "",
+        "  Context 37% used",
+        "",
+    ]);
+    view.frame = FrameData::from_ratatui_buffer_with_hyperlinks(&buffer, None, &[]);
+    view.panes[0].inner_rect = SurfaceRect {
+        x: 0,
+        y: 0,
+        width: view.frame.width,
+        height: view.frame.height,
+    };
+    view.panes[0].rect = view.panes[0].inner_rect;
+    state.set_pane_surface(view);
+    state.compose(106, 30).unwrap();
+    // A one-row-short viewport must keep the original prompt and cursor.
+    for (revision, (rows, raw, expected)) in
+        (1..).zip([(30, 2, 3), (30, 3, 4), (30, 4, 5), (9, 2, 2), (10, 2, 3)])
+    {
+        state.compose(106, rows).unwrap();
+        let area = state.layout(106, rows).pane_surface;
+        let patch = crate::protocol::PaneSurfacePatch {
+            boot_id: "boot-1".into(),
+            projection_revision: 1,
+            base_surface_revision: revision,
+            surface_revision: revision + 1,
+            rows: vec![],
+            panes: vec![],
+            cursor: Some(crate::protocol::CursorState {
+                x: 2,
+                y: raw,
+                visible: true,
+                shape: 2,
+            }),
+        };
+        let ClientPaneSurfacePatchOutcome::Applied(Some(projected)) =
+            state.apply_pane_surface_patch(patch)
+        else {
+            panic!("expected retained cursor update")
+        };
+        let full = state.compose(106, rows).unwrap();
+        assert_eq!(projected.cursor, full.cursor);
+        let cursor = full.cursor.as_ref().unwrap();
+        assert_eq!((cursor.x, cursor.y), (area.x + 2, area.y + expected));
+        assert_eq!(
+            state
+                .pane_surface
+                .as_ref()
+                .unwrap()
+                .frame
+                .cursor
+                .as_ref()
+                .unwrap()
+                .y,
+            raw
+        );
+    }
+}
+
+#[test]
+fn brigada_codex_compacts_only_the_empty_image_strip_and_preserves_input() {
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    state.brigada_session = true;
+    let mut snap = snapshot();
+    let mut a = agent("test", AgentStatus::Working, 1);
+    a.agent = Some("codex".into());
+    snap.agents.push(a);
+    state.set_snapshot(Box::new(snap));
+    let mut view = surface();
+    let buffer = Buffer::with_lines([
+        "",
+        "Previous output",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "› [Image #1] text",
+        "",
+        "  next",
+        "",
+        "  Codex · Context 37% used · ~/brigada",
+        "  ← for agents · ? for shortcuts                                                   ⚠ 3 warnings · f2 to view",
+    ]);
+    view.frame = FrameData::from_ratatui_buffer_with_hyperlinks(
+        &buffer,
+        Some(crate::protocol::CursorState {
+            x: 6,
+            y: 10,
+            visible: true,
+            shape: 2,
+        }),
+        &[],
+    );
+    let width = view.frame.width;
+    let height = view.frame.height;
+    let w = usize::from(width);
+    for cell in &mut view.frame.cells[3 * w..12 * w] {
+        cell.bg = 0xff333333;
+    }
+    view.panes[0].inner_rect = SurfaceRect {
+        x: 0,
+        y: 0,
+        width,
+        height,
+    };
+    view.panes[0].rect = view.panes[0].inner_rect;
+    state.set_pane_surface(view.clone());
+    let mut rendered = view.frame.clone();
+    state.draw_codex_context(&mut rendered, Rect::new(0, 0, width, height));
+    let lines = frame_rows(&rendered);
+    assert_eq!(lines[6].trim(), "Previous output");
+    assert_eq!(rendered.cells[7 * w].bg, view.frame.cells[0].bg);
+    assert_eq!(rendered.cells[8 * w].bg, 0xff333333);
+    assert_eq!(lines[9].trim(), "› [Image #1] text");
+    assert!(lines[10].trim().is_empty());
+    assert_eq!(lines[11].trim(), "next");
+    assert_eq!(rendered.cursor.as_ref().unwrap().y, 11);
+    for part in ["Context 37% used", "← for agents", "⚠ 3 warnings"] {
+        assert!(lines[13].contains(part));
+    }
+    assert_eq!(state.pane_surface.as_ref().unwrap().frame, view.frame);
+}
+
+#[test]
+fn grouped_drag_reorders_without_focus_or_close_even_from_a_visible_check() {
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    let mut snap = snapshot();
+    for i in 1..=3 {
+        let mut a = agent("test", AgentStatus::Working, i);
+        a.pane_id = format!("pane_{i}");
+        snap.agents.push(a);
+    }
+    state.set_snapshot(Box::new(snap));
+    state.set_pane_surface(surface());
+    state.compose(106, 30).unwrap();
+    let a = state.hits.agents[0].0;
+    let c = state.hits.agents[2].0;
+    let event = |kind, column, row| {
+        RawInputEvent::Mouse(MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        })
+    };
+    let down = MouseEventKind::Down(MouseButton::Left);
+    let up = MouseEventKind::Up(MouseButton::Left);
+    let drag = MouseEventKind::Drag(MouseButton::Left);
+    let x = a.right() - 2;
+    for (from, to, first) in [(a, c, "pane_2"), (c, a, "pane_1")] {
+        state.handle_raw_events(vec![event(MouseEventKind::Moved, x, from.y)]);
+        state.compose(106, 30).unwrap();
+        assert!(!state.hits.agent_close.is_empty());
+        for input in [
+            event(down, x, from.y),
+            event(drag, x, to.y),
+            event(up, x, to.y),
+        ] {
+            let out = state.handle_raw_events(vec![input]);
+            assert!(out.actions.is_empty() && out.requests.is_empty());
+            state.compose(106, 30).unwrap();
+        }
+        assert_eq!(state.hits.agents[0].1, first);
+        assert_eq!(state.hits.agents.len(), 3);
+    }
+    let out = state.handle_raw_events(vec![
+        event(down, a.x, a.y),
+        event(drag, x, c.y),
+        event(up, x, c.y),
+    ]);
+    assert!(out.actions.is_empty());
+    state.compose(106, 30).unwrap();
+    assert_eq!(state.hits.agents[2].1, "pane_1");
+    assert!(state.hits.agent_close.is_empty());
+    let out = state.handle_raw_events(vec![event(down, x, c.y), event(up, x, c.y)]);
+    assert!(
+        matches!(out.actions.as_slice(), [ClientShellAction::Endpoint{request,..}]
+      if matches!(&request.method,crate::api::schema::Method::PaneFocus(t) if t.pane_id=="pane_1"))
+    );
+}
+
+#[test]
+fn stop_sends_only_escape_to_the_running_prompt() {
+    use crate::protocol::ClientPaneInputEvent;
+    for (kind, marker) in [("codex", "›"), ("claude", "❯")] {
+        let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+        state.brigada_session = true;
+        let mut snap = snapshot();
+        let mut a = agent("test", AgentStatus::Working, 1);
+        a.agent = Some(kind.into());
+        snap.agents.push(a);
+        state.set_snapshot(Box::new(snap.clone()));
+        let mut view = surface();
+        let line = format!("{marker} draft                ");
+        let buffer = Buffer::with_lines(["", line.as_str(), ""]);
+        view.frame = FrameData::from_ratatui_buffer_with_hyperlinks(&buffer, None, &[]);
+        view.panes[0].inner_rect = SurfaceRect {
+            x: 0,
+            y: 0,
+            width: view.frame.width,
+            height: 3,
+        };
+        view.panes[0].rect = view.panes[0].inner_rect;
+        state.set_pane_surface(view);
+        let frame = state.compose(106, 30).unwrap();
+        let rect = state.hits.stop.as_ref().unwrap().0;
+        assert_eq!(frame_rows(&frame).join("").matches(" Stop ").count(), 1);
+        cell_symbol_position(&frame, rect, "Stop");
+        assert!(frame_rows(&frame)[rect.y as usize].contains("draft"));
+        let click = || {
+            RawInputEvent::Mouse(MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: rect.x + 1,
+                row: rect.y,
+                modifiers: KeyModifiers::NONE,
+            })
+        };
+        let out = state.handle_raw_events(vec![click()]);
+        assert!(out.actions.is_empty());
+        assert!(
+            matches!(out.requests.as_slice(),[ClientMessage::ClientShellPaneInput{pane_id,events}]
+            if pane_id=="pane_1" && events.as_slice()==[ClientPaneInputEvent::from_terminal_key(
+                crate::input::TerminalKey::new(KeyCode::Esc,KeyModifiers::NONE)).unwrap()])
+        );
+        snap.agents[0].agent_status = AgentStatus::Idle;
+        snap.revision += 1;
+        state.set_snapshot(Box::new(snap));
+        assert!(state.handle_raw_events(vec![click()]).requests.is_empty());
+    }
+}
+
+#[test]
+fn grouped_parking_keeps_agents_available_and_allows_an_empty_active_group() {
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    let mut snap = snapshot();
+    for i in 1..=2 {
+        let mut a = agent("test", AgentStatus::Working, i);
+        a.pane_id = format!("pane_{i}");
+        snap.agents.push(a);
+    }
+    state.set_snapshot(Box::new(snap.clone()));
+    state.set_pane_surface(surface());
+    let frame = state.compose(106, 40).unwrap();
+    let line = state.hits.parking_line;
+    assert!(frame_rows(&frame)[line.y as usize].contains("┈┈┈"));
+    let drag = |state: &mut ClientShellState, index: usize, row| {
+        let from = state.hits.agents[index].0;
+        for (kind, row) in [
+            (MouseEventKind::Down(MouseButton::Left), from.y),
+            (MouseEventKind::Drag(MouseButton::Left), row),
+            (MouseEventKind::Up(MouseButton::Left), row),
+        ] {
+            let out = state.handle_raw_events(vec![RawInputEvent::Mouse(MouseEvent {
+                kind,
+                column: from.x + 1,
+                row,
+                modifiers: KeyModifiers::NONE,
+            })]);
+            assert!(out.actions.is_empty() && out.requests.is_empty());
+            state.compose(106, 40).unwrap();
+        }
+    };
+    drag(&mut state, 0, line.y + 1);
+    assert_eq!(state.hits.agents[1].1, "pane_1");
+    assert!(state.hits.agents[1].0.y > state.hits.parking_line.y);
+    let parked = state.hits.agents[1].0.y;
+    drag(&mut state, 0, parked);
+    assert_eq!(state.hits.parking_line.y, state.hits.agent_body.y);
+    let top = state.hits.agent_body.y - 1;
+    drag(&mut state, 0, top);
+    assert!(state.hits.agents[0].0.y < state.hits.parking_line.y);
+    let mut new_agent = agent("test", AgentStatus::Working, 3);
+    new_agent.pane_id = "pane_3".into();
+    snap.agents.push(new_agent);
+    state.set_snapshot(Box::new(snap));
+    state.compose(106, 40).unwrap();
+    assert_eq!(state.hits.agents[1].1, "pane_3");
+    assert!(state.hits.agents[1].0.y < state.hits.parking_line.y);
+    assert!(state.hits.agents[2].0.y > state.hits.parking_line.y);
+    let active = state.hits.agents[0].0.y;
+    drag(&mut state, 2, active);
+    assert!(state.hits.agents[2].0.y < state.hits.parking_line.y);
 }

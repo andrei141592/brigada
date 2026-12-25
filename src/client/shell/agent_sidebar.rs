@@ -19,6 +19,22 @@ pub(super) struct AgentRow {
 
 pub(super) fn ordered_agent_pane_ids(
     snapshot: &ClientShellSnapshot,
+    config: &ClientShellConfig,
+) -> Vec<String> {
+    let mut ids = base_agent_ids(snapshot, config.agent_panel_sort);
+    if snapshot.agent_view_label.is_none()
+        && config.agent_panel_sort == crate::config::AgentPanelSortConfig::Spaces
+    {
+        let Some(ranks) = config.grouped_ranks.get(&ClientEndpointId::Local) else {
+            return ids;
+        };
+        ids.sort_by_key(|id| ranks.get(id).copied().unwrap_or_default());
+    }
+    ids
+}
+
+pub(super) fn base_agent_ids(
+    snapshot: &ClientShellSnapshot,
     sort: crate::config::AgentPanelSortConfig,
 ) -> Vec<String> {
     if snapshot.agent_view_label.is_some() {
@@ -54,6 +70,7 @@ pub(super) fn render_agent_panel(
     area: Rect,
     snapshot: &ClientShellSnapshot,
     config: &ClientShellConfig,
+    context: Option<&super::codex::CodexUi>,
     agent_scroll: &mut usize,
     hits: &mut ShellHitMap,
 ) {
@@ -80,9 +97,13 @@ pub(super) fn render_agent_panel(
         agent_scroll,
         hits,
         |row| row.rows.len(),
+        |row| config.is_parked(&ClientEndpointId::Local, &row.pane_id),
         |buffer, rect, row, hits| {
             hits.agents.push((rect, row.pane_id.clone()));
-            render_agent_row(buffer, rect, row, config);
+            let usage = context
+                .map(|ctx| ctx.sidebar_context(&row.pane_id))
+                .unwrap_or_default();
+            render_agent_row(buffer, rect, row, config, usage, config.mouse_capture);
         },
     );
 }
@@ -122,7 +143,24 @@ pub(super) fn render_agent_panel_header(
         crate::config::AgentPanelSortConfig::Spaces => "grouped",
         crate::config::AgentPanelSortConfig::Priority => "priority",
     });
-    let sort_width = display_width(sort_label).min(area.width as usize) as u16;
+    let sort_start = if config.mouse_capture && area.width >= 9 {
+        hits.new_agent = Rect::new(area.x + 8, area.y + 1, 1, 1);
+        put_text(
+            buffer,
+            hits.new_agent.x,
+            hits.new_agent.y,
+            1,
+            "+",
+            Style::default()
+                .fg(config.palette.accent)
+                .add_modifier(Modifier::BOLD),
+        );
+        10
+    } else {
+        8
+    };
+    let sort_width =
+        display_width(sort_label).min(area.width.saturating_sub(sort_start) as usize) as u16;
     let sort_rect = Rect::new(
         area.right().saturating_sub(sort_width),
         area.y + 1,
@@ -160,6 +198,7 @@ pub(super) fn render_agent_list<T>(
     agent_scroll: &mut usize,
     hits: &mut ShellHitMap,
     row_lines: impl Fn(&T) -> usize,
+    parked: impl Fn(&T) -> bool,
     mut render_row: impl FnMut(&mut Buffer, Rect, &T, &mut ShellHitMap),
 ) {
     let body = Rect::new(
@@ -201,8 +240,12 @@ pub(super) fn render_agent_list<T>(
             }
         })
         .collect::<Vec<_>>();
-    let metrics =
-        super::scroll::list_scroll_metrics(&row_heights, &gaps, body.height, *agent_scroll);
+    // Keep a drop target even when one group is empty or scrolled out.
+    let parking = empty_message.is_none()
+        && config.agent_panel_sort == crate::config::AgentPanelSortConfig::Spaces
+        && body.height > 1;
+    let available = body.height - u16::from(parking);
+    let metrics = super::scroll::list_scroll_metrics(&row_heights, &gaps, available, *agent_scroll);
     hits.agent_max_scroll = metrics.max_offset_from_bottom;
     hits.agent_scroll_metrics = Some(metrics);
     *agent_scroll = metrics
@@ -211,9 +254,15 @@ pub(super) fn render_agent_list<T>(
     let show_scrollbar = metrics.max_offset_from_bottom > 0 && body.width > 1;
     let content_width = body.width.saturating_sub(u16::from(show_scrollbar));
     let mut y = body.y;
+    let mut divider = None;
     for (index, row) in rows.iter().enumerate().skip(*agent_scroll) {
-        let height = row_heights[index].min(body.height);
-        if y.saturating_add(height) > body.bottom() {
+        if parking && divider.is_none() && parked(row) {
+            divider = Some(y.min(body.bottom() - 1));
+            y = y.saturating_add(1);
+        }
+        let height = row_heights[index].min(available);
+        let reserved = u16::from(parking && divider.is_none());
+        if y.saturating_add(height) > body.bottom() - reserved {
             break;
         }
         let rect = Rect::new(body.x, y, content_width, height);
@@ -225,6 +274,15 @@ pub(super) fn render_agent_list<T>(
             } else {
                 0
             });
+    }
+
+    if parking {
+        let line = divider.unwrap_or_else(|| y.min(body.bottom() - 1));
+        hits.parking_line = Rect::new(body.x, line, content_width, 1);
+        let style = Style::default().fg(config.palette.overlay0);
+        for x in body.x..hits.parking_line.right() {
+            buffer[(x, line)].set_symbol("┈").set_style(style);
+        }
     }
 
     if show_scrollbar {
@@ -239,10 +297,66 @@ pub(super) fn agent_rows(
     config: &ClientShellConfig,
     machine: Option<&str>,
 ) -> Vec<AgentRow> {
-    ordered_agent_pane_ids(snapshot, config.agent_panel_sort)
+    let mut rows = ordered_agent_pane_ids(snapshot, config)
         .into_iter()
         .filter_map(|pane_id| agent_row(snapshot, &pane_id, config, machine))
-        .collect()
+        .collect::<Vec<_>>();
+    number_duplicate_tabs(&mut rows);
+    rows
+}
+
+// Only the projected labels change. Rebuild numbering in display order on each render.
+pub(super) fn number_duplicate_tabs<'a>(rows: impl IntoIterator<Item = &'a mut AgentRow>) {
+    let labels = rows.into_iter().filter_map(|row| {
+        row.rows
+            .iter_mut()
+            .flatten()
+            .find_map(|token| match &mut token.kind {
+                crate::ui::ResolvedTokenKind::Tab(label) => Some(label),
+                _ => None,
+            })
+    });
+    number_duplicates(labels);
+}
+
+fn number_duplicates<'a>(labels: impl Iterator<Item = &'a mut String>) {
+    use std::collections::hash_map::Entry;
+    use std::fmt::Write as _;
+    let mut seen = HashMap::new();
+    for label in labels {
+        match seen.entry(label.clone()) {
+            Entry::Vacant(slot) => {
+                slot.insert((label, 1usize));
+            }
+            Entry::Occupied(mut slot) => {
+                let (first, count) = slot.get_mut();
+                if *count == 1 {
+                    first.push('1');
+                }
+                *count += 1;
+                let _ = write!(label, "{count}");
+            }
+        }
+    }
+}
+
+#[test]
+fn duplicate_project_labels_follow_display_order_and_revert_after_close() {
+    let mut sessions = vec!["client", "server", "client", "client", "server"];
+    let display = |sessions: &[&str]| {
+        let mut labels: Vec<String> = sessions.iter().map(|name| name.to_string()).collect();
+        number_duplicates(labels.iter_mut());
+        labels
+    };
+    assert_eq!(
+        display(&sessions),
+        ["client1", "server1", "client2", "client3", "server2"]
+    );
+    sessions.remove(0);
+    sessions.remove(0);
+    assert_eq!(display(&sessions), ["client1", "client2", "server"]);
+    sessions.remove(0);
+    assert_eq!(display(&sessions), ["client", "server"]);
 }
 
 pub(super) fn agent_row(
@@ -264,14 +378,6 @@ pub(super) fn agent_row(
         .panes
         .iter()
         .find(|pane| pane.pane_id == agent.pane_id);
-    let tab_count = snapshot
-        .tabs
-        .iter()
-        .filter(|candidate| candidate.workspace_id == agent.workspace_id)
-        .count();
-    let tab_label = tab
-        .filter(|tab| tab_count > 1 || tab.custom_label)
-        .map(|tab| tab.label.as_str());
     let agent_label = agent
         .display_agent
         .as_deref()
@@ -292,6 +398,26 @@ pub(super) fn agent_row(
         .agent
         .as_deref()
         .and_then(crate::detect::parse_agent_label);
+    // With no workspace token, the tab is the only project label even for one tab.
+    let tab_label = tab
+        .filter(|tab| {
+            tab.custom_label
+                || !config
+                    .agents
+                    .rows_for_agent(canonical_agent)
+                    .iter()
+                    .flatten()
+                    .any(|token| {
+                        matches!(token.parts().0, crate::config::AgentSidebarToken::Workspace)
+                    })
+                || snapshot
+                    .tabs
+                    .iter()
+                    .filter(|candidate| candidate.workspace_id == agent.workspace_id)
+                    .nth(1)
+                    .is_some()
+        })
+        .map(|tab| tab.label.as_str());
     let rows = crate::ui::sidebar_agent_rows(
         &config.agents,
         crate::ui::AgentTokenContext {
@@ -318,11 +444,20 @@ pub(super) fn agent_row(
     })
 }
 
+pub(super) fn agent_close_button(rect: Rect) -> Rect {
+    if rect.width < 6 || rect.height == 0 {
+        return Rect::default();
+    }
+    Rect::new(rect.right() - 3, rect.y, 3, 1)
+}
+
 pub(super) fn render_agent_row(
     buffer: &mut Buffer,
     rect: Rect,
     row: &AgentRow,
     config: &ClientShellConfig,
+    (compacted, used): (bool, Option<u8>),
+    reserve_close: bool,
 ) {
     let palette = &config.palette;
     let row_style = if row.focused {
@@ -353,7 +488,15 @@ pub(super) fn render_agent_row(
     } else {
         row.rows.clone()
     };
+    use crate::ui::ResolvedTokenKind::{Agent, Tab};
+    let has_tab = compacted && rows.iter().flatten().any(|t| matches!(t.kind, Tab(_)));
     for (index, tokens) in rows.iter().take(rect.height as usize).enumerate() {
+        let mut line = Rect::new(rect.x, rect.y + index as u16, rect.width, 1);
+        if index == 0 && reserve_close && !agent_close_button(rect).is_empty() {
+            // Keep the label stationary while the pointer moves between rows.
+            line.width -= 3;
+            buffer.set_style(Rect::new(line.right(), line.y, 3, 1), row_style);
+        }
         let indent = if index == 0 { 1 } else { 3 };
         let mut spans = vec![ratatui::text::Span::raw(" ".repeat(indent))];
         spans.extend(crate::ui::resolved_token_spans(
@@ -361,15 +504,21 @@ pub(super) fn render_agent_row(
             icon,
             status_style,
             name_style,
-            secondary,
+            |kind| {
+                if compacted && (matches!(kind, Tab(_)) || (!has_tab && matches!(kind, Agent(_)))) {
+                    secondary.fg(palette.red)
+                } else {
+                    secondary
+                }
+            },
             secondary,
             palette,
-            rect.width.saturating_sub(indent as u16) as usize,
+            line.width.saturating_sub(indent as u16) as usize,
+            used,
         ));
-        Paragraph::new(Line::from(spans)).style(row_style).render(
-            Rect::new(rect.x, rect.y + index as u16, rect.width, 1),
-            buffer,
-        );
+        Paragraph::new(Line::from(spans))
+            .style(row_style)
+            .render(line, buffer);
     }
 }
 
@@ -392,5 +541,123 @@ fn sidebar_status_text(status: crate::api::schema::AgentStatus) -> &'static str 
         AgentStatus::Done => "done",
         AgentStatus::Working => "working",
         AgentStatus::Idle | AgentStatus::Unknown => "idle",
+    }
+}
+
+impl ClientShellState {
+    pub(super) fn agent_close_row_at(&self, point: (u16, u16)) -> Option<Rect> {
+        if !self.config.mouse_capture || !super::contains(self.hits.agent_body, point) {
+            return None;
+        }
+        let over =
+            |rect: Rect| super::contains(rect, point) && !agent_close_button(rect).is_empty();
+        self.hits
+            .agents
+            .iter()
+            .find(|(rect, _)| over(*rect))
+            .map(|(rect, _)| *rect)
+            .or_else(|| {
+                self.hits
+                    .endpoint_agents
+                    .iter()
+                    .find(|(rect, id, _)| {
+                        over(*rect) && id == &self.active_endpoint_id && self.endpoint_is_online(id)
+                    })
+                    .map(|(rect, _, _)| *rect)
+            })
+    }
+}
+
+pub(super) fn render_close_hover(
+    buffer: &mut Buffer,
+    row: Rect,
+    over_button: bool,
+    toggle: Rect,
+    palette: &Palette,
+) -> Rect {
+    let mut button = agent_close_button(row);
+    // The collapse control owns the outer cell of the last sidebar line.
+    if button.intersects(toggle) {
+        button.width -= 1;
+    }
+    let style = if over_button {
+        Style::default()
+            .bg(palette.red)
+            .fg(ratatui::style::Color::Black)
+    } else {
+        Style::default().fg(palette.accent)
+    };
+    put_text(buffer, button.x, button.y, button.width, " ✓ ", style);
+    if over_button {
+        let hint = " Închide ";
+        let width = display_width(hint) as u16;
+        let (right, y) = if row.height > 1 {
+            (button.right(), row.y + 1)
+        } else {
+            (button.x, row.y)
+        };
+        if right.saturating_sub(row.x) >= width {
+            put_text(
+                buffer,
+                right - width,
+                y,
+                width,
+                hint,
+                Style::default()
+                    .bg(palette.surface1)
+                    .fg(palette.text)
+                    .remove_modifier(Modifier::BOLD),
+            );
+        }
+    }
+    button
+}
+
+#[test]
+fn compacted_name_keeps_status_focus_and_agent_type() {
+    use crate::ui::{ResolvedToken, ResolvedTokenKind as Kind};
+    let config = ClientShellConfig::from_config(&crate::config::Config::default());
+    let token = |kind| ResolvedToken {
+        kind,
+        style: Default::default(),
+    };
+    let area = Rect::new(0, 0, 24, 2);
+    let mut row = AgentRow {
+        pane_id: "local".into(),
+        focused: false,
+        status: crate::api::schema::AgentStatus::Done,
+        rows: vec![
+            vec![token(Kind::StateIcon), token(Kind::Tab("client2".into()))],
+            vec![token(Kind::Agent("codex".into()))],
+        ],
+    };
+    for focused in [false, true] {
+        row.focused = focused;
+        let mut normal = Buffer::empty(area);
+        render_agent_row(&mut normal, area, &row, &config, (false, None), true);
+        let mut marked = Buffer::empty(area);
+        render_agent_row(&mut marked, area, &row, &config, (true, None), true);
+        let start = (0..area.width)
+            .find(|&x| normal[(x, 0)].symbol() == "c")
+            .unwrap();
+        for x in start..start + 7 {
+            assert_ne!(normal[(x, 0)].fg, config.palette.red);
+            normal[(x, 0)].set_fg(config.palette.red);
+        }
+        assert_eq!(marked, normal);
+    }
+
+    for (width, name, used, expected) in [
+        (24, "client2", 0, "client2 0%"),
+        (25, "client2", 43, "client2 43%"),
+        (20, "demo-project-linux", 100, " 100%"),
+    ] {
+        row.rows[0][1] = token(Kind::Tab(name.into()));
+        let area = Rect::new(0, 0, width, 2);
+        let mut buffer = Buffer::empty(area);
+        render_agent_row(&mut buffer, area, &row, &config, (true, Some(used)), true);
+        let text: String = (0..width).map(|x| buffer[(x, 0)].symbol()).collect();
+        assert!(text.trim_end().ends_with(expected), "{text}");
+        assert!(text.ends_with("   "));
     }
 }

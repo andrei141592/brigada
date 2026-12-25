@@ -576,6 +576,17 @@ pub(crate) fn end_cli_output() {}
 
 #[cfg(target_os = "linux")]
 mod linux;
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn vox_microphone() -> Option<tokio::sync::watch::Receiver<String>> {
+    None
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn directory_change(_: &std::path::Path) -> std::io::Result<std::future::Pending<()>> {
+    Ok(std::future::pending())
+}
+
 #[cfg(target_os = "linux")]
 pub use linux::*;
 
@@ -1056,4 +1067,25 @@ pub(crate) fn shared_ssh_control_path(
         std::io::ErrorKind::Unsupported,
         "interactive SSH recovery requires Unix OpenSSH multiplexing",
     ))
+}
+
+/// Local pane ID to compactions, pending question and context percentage.
+pub(crate) type CodexCounts = std::collections::HashMap<String, (u64, bool, Option<u8>)>;
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn codex_counts() -> Option<tokio::sync::watch::Receiver<CodexCounts>> {
+    None
+}
+
+pub(crate) struct MediaAdapter {
+    pub(crate) commands: tokio::sync::mpsc::Sender<String>,
+    pub(crate) updates: tokio::sync::watch::Receiver<String>,
+}
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn media_adapter_enabled() -> bool {
+    false
+}
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn media_adapter() -> Option<MediaAdapter> {
+    None
 }

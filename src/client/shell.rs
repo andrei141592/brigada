@@ -1,11 +1,14 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 mod actions;
+mod agent_drag;
 mod agent_sidebar;
+mod agent_stop;
 mod aggregate_navigation;
 mod machine_diagnostics;
 mod workspace_navigation;
 use workspace_navigation::{PendingWorkspaceHighlight, WorkspaceNavigationTarget};
+mod codex;
 mod composition;
 mod config;
 mod context_menu;
@@ -27,7 +30,9 @@ mod mouse;
 mod notification_policy;
 mod notifications;
 mod overlay_input;
+mod player;
 mod preferences;
+mod quota;
 mod render;
 mod scroll;
 mod settings;

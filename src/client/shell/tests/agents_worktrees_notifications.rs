@@ -735,6 +735,71 @@ fn agent_sidebar_honors_priority_symbols_tokens_and_stable_hits() {
     );
 
     let first = state.hits.agents[0].0;
+    let close_x = first.right() - 2;
+    assert!(state.hits.agent_close.is_empty());
+    assert_ne!(
+        frame.cells[(first.y * frame.width + close_x) as usize].symbol,
+        "✓"
+    );
+    let moved = |column| {
+        RawInputEvent::Mouse(crossterm::event::MouseEvent {
+            kind: MouseEventKind::Moved,
+            column,
+            row: first.y,
+            modifiers: KeyModifiers::empty(),
+        })
+    };
+    let enter = state.handle_raw_events(vec![moved(first.x)]);
+    assert!(enter.actions.is_empty());
+    state.compose(106, 30).unwrap();
+    assert!(state.hits.agent_close.is_empty());
+    state.handle_raw_events(vec![moved(close_x - 3)]);
+    let revealed = state.compose(106, 30).unwrap();
+    cell_symbol_position(&revealed, first, "✓");
+    assert!(!frame_rows(&revealed).join("").contains("Închide"));
+    let hover = state.handle_raw_events(vec![moved(close_x)]);
+    assert!(hover.repaint && hover.actions.is_empty());
+    let highlighted = state.compose(106, 30).unwrap();
+    cell_symbol_position(&highlighted, first, "Închide");
+    let idx = (first.y * frame.width + close_x) as usize;
+    assert_ne!(highlighted.cells[idx].bg, frame.cells[idx].bg);
+    let still = state.handle_raw_events(vec![moved(close_x)]);
+    assert!(still.actions.is_empty() && !still.repaint);
+    for i in idx - 1..=idx + 1 {
+        assert_eq!(highlighted.cells[i].bg, highlighted.cells[idx].bg);
+    }
+    let (hx, hy) = cell_symbol_position(&highlighted, first, "Închide");
+    assert!(!highlighted.to_ratatui_buffer().unwrap()[(hx, hy)]
+        .modifier
+        .contains(Modifier::BOLD));
+    let exit = state.handle_raw_events(vec![moved(first.right())]);
+    assert!(exit.repaint && exit.actions.is_empty());
+    let restored = state.compose(106, 30).unwrap();
+    assert_eq!(frame_rows(&restored), frame_rows(&frame));
+    assert_eq!(restored.cells[idx].bg, frame.cells[idx].bg);
+    assert!(state.hits.agent_close.is_empty());
+    state.handle_raw_events(vec![moved(close_x + 1)]);
+    state.compose(106, 30).unwrap();
+    let mut button = crossterm::event::MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: close_x + 1,
+        row: first.y,
+        modifiers: KeyModifiers::empty(),
+    };
+    assert!(state
+        .handle_raw_events(vec![RawInputEvent::Mouse(button)])
+        .actions
+        .is_empty());
+    state.compose(106, 30).unwrap();
+    button.kind = MouseEventKind::Up(MouseButton::Left);
+    let close = state.handle_raw_events(vec![RawInputEvent::Mouse(button)]);
+    let [ClientShellAction::Endpoint { request, .. }] = &close.actions[..] else {
+        panic!("close should target only the clicked pane");
+    };
+    assert!(matches!(
+        &request.method,
+        crate::api::schema::Method::PaneClose(target) if target.pane_id == "pane_2"
+    ));
     let click = state.handle_raw_events(vec![RawInputEvent::Mouse(crossterm::event::MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Left),
         column: first.x,
@@ -827,6 +892,17 @@ fn muted_agent_sidebar_rows_do_not_stack_terminal_faint() {
             "{label} cell at ({x},{y}) should not stack terminal faint: {cell:?}"
         );
     }
+    let mut single = (*state.snapshot.as_ref().unwrap()).as_ref().clone();
+    single.tabs[0].custom_label = false;
+    state.config.agents.rows = toml::from_str::<crate::config::AgentsSidebarConfig>(
+        r#"rows = [["state_icon", "machine", "tab"], ["agent"]]"#,
+    )
+    .unwrap()
+    .rows;
+    state.set_snapshot(Box::new(single));
+    let frame = state.compose(106, 30).unwrap();
+    cell_symbol_position(&frame, row, "second");
+    assert!(!frame_rows(&frame)[row.y as usize].contains("client-shell"));
 }
 
 #[test]
@@ -1318,7 +1394,7 @@ fn worktree_action_errors_expire_without_more_input() {
         crate::input::KeybindMatch::Action(crate::input::KeybindAction::RemoveWorktree),
         &mut guard,
     );
-    let message = "This workspace is not a Herdr-managed worktree checkout.";
+    let message = "This workspace is not a Brigada-managed worktree checkout.";
     assert_eq!(state.endpoint_error.as_deref(), Some(message));
 
     let deadline = state.endpoint_error_deadline.expect("deadline");
@@ -1357,7 +1433,7 @@ fn worktree_prepare_rejection_notice_expires() {
         &request_id,
         Err(ClientShellEndpointError {
             code: Some("not_git_worktree".into()),
-            message: "Herdr worktree actions require a workspace inside a Git work tree".into(),
+            message: "Brigada worktree actions require a workspace inside a Git work tree".into(),
         }),
     );
     let notice = state

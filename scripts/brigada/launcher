@@ -1,0 +1,58 @@
+#!/bin/sh
+# Use a dedicated named session, even when invoked from a Herdr terminal.
+set -eu
+if [ "${HERDR_SESSION-}" != brigada ]; then
+    unset HERDR_WORKSPACE_ID HERDR_TAB_ID HERDR_PANE_ID
+fi
+unset HERDR_SOCKET_PATH HERDR_CLIENT_SOCKET_PATH HERDR_BIN_PATH
+export HERDR_SESSION=brigada
+export HERDR_CONFIG_PATH="${BRIGADA_CONFIG_PATH:-$HOME/.config/brigada/config.toml}"
+dir="$HOME/.local/lib/brigada"
+binary="$dir/brigada"
+case "${1-}" in
+    doctor) exec /usr/bin/python3 -I "$dir/manage.py" "$@" ;;
+    config)
+        case "${2-}" in
+            show|defaults|export|apply|restore) exec /usr/bin/python3 -I "$dir/manage.py" "$@" ;;
+        esac ;;
+esac
+if [ "${1-}" = fresh ]; then
+    shift
+    exec /usr/bin/python3 -I "$dir/fresh.py" "$@"
+fi
+if [ "$#" -eq 0 ] || [ "$1" = reload-ui ]; then
+    exec /usr/bin/python3 -I "$dir/ui.py" "$@"
+fi
+# Explicit destructive operations are separate from the UI update path.
+check_stop() {
+    group=
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --session|--machine) shift; [ "$#" -gt 0 ] || return 0 ;;
+            --session=*|--machine=*) ;;
+            --) return 0 ;;
+            *)
+                case "$group $1" in
+                    "server stop"|"session stop"|"server live-handoff"|" update")
+                        echo "Operația poate opri agenții. După acord explicit, folosește brigada --confirm-stop înaintea comenzii." >&2
+                        exit 2 ;;
+                esac
+                [ -z "$group" ] || return 0
+                group=$1 ;;
+        esac
+        shift
+    done
+}
+if [ "$1" = --confirm-stop ]; then
+    shift
+    [ "$#" -gt 0 ] || exit 2
+else
+    check_stop "$@"
+fi
+if [ "$#" -eq 1 ]; then
+    case "$1" in
+        -V|--version) version=$("$binary" --version); printf 'Brigada %s\n' "${version#herdr }"; exit 0 ;;
+        -h|--help) printf '%s\n' 'brigada doctor' 'brigada config show|defaults|export FILE|apply FILE|restore FILE' 'brigada fresh [--agent codex|claude] [--replace]' 'brigada reload-ui [--status | --build | --install BINARY]'; "$binary" --help | sed -E 's/^herdr —/Brigada —/; s/^(Usage: | +)herdr( |$)/\1brigada\2/; s/run: herdr --skill/run: brigada --skill/; s/^Home:/Upstream:/'; exit 0 ;;
+    esac
+fi
+exec "$binary" "$@"

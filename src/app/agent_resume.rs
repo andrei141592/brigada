@@ -247,10 +247,9 @@ impl App {
             );
             return false;
         };
-        let Some(launch_env) = self
-            .find_pane(pane_id)
-            .and_then(|(ws_idx, _)| self.pane_launch_env(ws_idx, pane_id, Vec::new()))
-        else {
+        let Some(launch_env) = self.find_pane(pane_id).and_then(|(ws_idx, _)| {
+            self.pane_launch_env(ws_idx, pane_id, resume_shell_env(&self.state.default_shell))
+        }) else {
             return false;
         };
 
@@ -351,6 +350,16 @@ fn stable_terminal_inner_rect(pane_inner: Rect) -> Rect {
         pane_inner.width.saturating_sub(1),
         pane_inner.height,
     )
+}
+
+// A restored pane already has a project. The interactive picker would consume
+// the resume command as a search query before Bash gets a chance to read it.
+fn resume_shell_env(shell: &str) -> Vec<(String, String)> {
+    if std::path::Path::new(shell).ends_with("brigada-project-shell") {
+        vec![("HERDR_SKIP_PICKER".into(), "1".into())]
+    } else {
+        Vec::new()
+    }
 }
 
 fn shell_command_from_argv(argv: &[String]) -> Option<String> {
@@ -951,6 +960,16 @@ mod tests {
         for (_, runtime) in app.terminal_runtimes.drain() {
             runtime.shutdown();
         }
+    }
+
+    #[test]
+    fn only_brigada_resume_skips_the_project_picker() {
+        assert_eq!(
+            resume_shell_env("/home/test/.local/bin/brigada-project-shell"),
+            vec![("HERDR_SKIP_PICKER".into(), "1".into())]
+        );
+        assert!(resume_shell_env("/bin/bash").is_empty());
+        assert!(resume_shell_env("").is_empty());
     }
 
     #[test]

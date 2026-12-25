@@ -19,10 +19,13 @@ pub(crate) struct ClientShellConfig {
     pub(super) sidebar_start_collapsed: bool,
     pub(super) sidebar_collapsed_mode: SidebarCollapsedModeConfig,
     pub(super) mobile_width_threshold: u16,
+    pub(super) player_enabled: bool,
     pub(super) tab_bar_position: TabBarPositionConfig,
     pub(super) hide_tab_bar_when_single_tab: bool,
     pub(super) spaces: SpacesSidebarConfig,
     pub(super) agents: crate::config::AgentsSidebarConfig,
+    pub(super) grouped_ranks:
+        HashMap<ClientEndpointId, HashMap<String, super::agent_drag::AgentRank>>,
     pub(super) agent_panel_sort: crate::config::AgentPanelSortConfig,
     pub(super) status_indicators: crate::config::StatusIndicatorStyle,
     pub(super) sound_enabled: bool,
@@ -89,6 +92,7 @@ pub(super) struct ShellHitMap {
     pub(super) workspace_scrollbar: Rect,
     pub(super) workspace_scroll_metrics: Option<crate::pane::ScrollMetrics>,
     pub(super) workspace_max_scroll: usize,
+    pub(super) player: super::player::Hits,
     pub(super) tabs: Vec<(Rect, String)>,
     pub(super) panes: Vec<PaneHit>,
     pub(super) popup: Option<PaneHit>,
@@ -96,9 +100,17 @@ pub(super) struct ShellHitMap {
     pub(super) agents: Vec<(Rect, String)>,
     pub(super) endpoint_agents: Vec<(Rect, ClientEndpointId, String)>,
     pub(super) agent_body: Rect,
+    pub(super) parking_line: Rect,
+    pub(super) agent_close: Rect,
+    pub(super) stop: Option<(Rect, String)>,
+    pub(super) quota_refresh: Rect,
+    pub(super) projects_today: Rect,
+    pub(super) projects_week: Rect,
+    pub(super) projects_body: Rect,
     pub(super) agent_scrollbar: Rect,
     pub(super) agent_scroll_metrics: Option<crate::pane::ScrollMetrics>,
     pub(super) agent_max_scroll: usize,
+    pub(super) new_agent: Rect,
     pub(super) agent_sort_toggle: Rect,
     pub(super) sidebar_divider: Rect,
     pub(super) sidebar_section_divider: Rect,
@@ -858,6 +870,10 @@ pub(super) struct ClientCopyModeState {
 }
 
 pub(crate) struct ClientShellState {
+    pub(super) brigada_session: bool,
+    pub(super) codex: super::codex::CodexUi,
+    pub(super) player: Option<super::player::Player>,
+    pub(super) quota: Option<super::quota::Quota>,
     pub(super) machine_diagnostics: super::machine_diagnostics::MachineDiagnostics,
     pub(super) config: ClientShellConfig,
     pub(super) snapshot: Option<Box<ClientShellSnapshot>>,
@@ -907,6 +923,8 @@ pub(crate) struct ClientShellState {
     pub(super) overlay: Option<ClientShellOverlay>,
     pub(super) previous_pane_id: Option<String>,
     pub(super) pane_mouse_gesture: Option<ClientPaneMouseGesture>,
+    pub(super) agent_press: Option<super::agent_drag::AgentPress>,
+    pub(super) agent_close_hover: Option<(Rect, bool)>,
     pub(super) link_hover: Option<super::link_hover::LinkHover>,
     pub(super) url_click_consumes_until_up: bool,
     /// The host terminal reports key releases (Kitty event types), so text
@@ -1031,6 +1049,10 @@ impl ClientShellState {
                 .extend(saved.collapsed_groups);
         }
         Self {
+            brigada_session: std::env::var("HERDR_SESSION").as_deref() == Ok("brigada"),
+            codex: Default::default(),
+            player: None,
+            quota: None,
             machine_diagnostics: Default::default(),
             config,
             snapshot: None,
@@ -1081,6 +1103,8 @@ impl ClientShellState {
             overlay,
             previous_pane_id: None,
             pane_mouse_gesture: None,
+            agent_press: None,
+            agent_close_hover: None,
             link_hover: None,
             url_click_consumes_until_up: false,
             host_reports_key_releases: false,
@@ -1277,6 +1301,8 @@ impl ClientShellState {
             .then_some(ClientShellOverlay::Onboarding);
         self.previous_pane_id = None;
         self.pane_mouse_gesture = None;
+        self.agent_press = None;
+        self.agent_close_hover = None;
         self.link_hover = None;
         self.url_click_consumes_until_up = false;
         self.replaying_url_click = false;

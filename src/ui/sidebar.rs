@@ -108,12 +108,13 @@ pub(crate) fn resolved_token_spans(
     state_icon: (&str, Style),
     state_text_style: Style,
     workspace_style: Style,
-    secondary_style: Style,
+    secondary_style: impl Fn(&ResolvedTokenKind) -> Style,
     custom_style: Style,
     palette: &Palette,
     max_width: usize,
+    context_used: Option<u8>,
 ) -> Vec<Span<'static>> {
-    let fixed_widths = resolved
+    let mut fixed_widths = resolved
         .iter()
         .map(|token| match &token.kind {
             ResolvedTokenKind::StateIcon => display_width(state_icon.0),
@@ -140,6 +141,18 @@ pub(crate) fn resolved_token_spans(
             _ => 0,
         })
         .collect::<Vec<_>>();
+    // Reserve the entire suffix before truncating a long tab name.
+    let mut suffix = context_used.and_then(|used| {
+        let index = resolved
+            .iter()
+            .position(|t| matches!(t.kind, ResolvedTokenKind::Tab(_)))?;
+        let label = format!(" {used}%");
+        if max_width < label.len() + 5 {
+            return None;
+        }
+        fixed_widths[index] = label.len();
+        Some((index, label))
+    });
     let minimum_width = |active: &[bool]| {
         let indices = active
             .iter()
@@ -239,10 +252,17 @@ pub(crate) fn resolved_token_spans(
             | ResolvedTokenKind::Tab(text)
             | ResolvedTokenKind::Pane(text)
             | ResolvedTokenKind::Agent(text)
-            | ResolvedTokenKind::Branch(text) => spans.push(Span::styled(
-                truncate_end(text, budgets[index]),
-                apply_token_style(secondary_style, token.style),
-            )),
+            | ResolvedTokenKind::Branch(text) => {
+                spans.push(Span::styled(
+                    truncate_end(text, budgets[index]),
+                    apply_token_style(secondary_style(&token.kind), token.style),
+                ));
+                if suffix.as_ref().is_some_and(|(i, _)| *i == index) {
+                    if let Some((_, label)) = suffix.take() {
+                        spans.push(Span::styled(label, Style::default().fg(palette.overlay0)));
+                    }
+                }
+            }
             ResolvedTokenKind::GitStatus { ahead, behind } => {
                 if *ahead > 0 {
                     spans.push(Span::styled(

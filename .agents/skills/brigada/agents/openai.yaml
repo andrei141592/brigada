@@ -1,0 +1,4 @@
+interface:
+  display_name: "Brigada"
+  short_description: "Install, configure and verify the Brigada Linux fork"
+  default_prompt: "Use $brigada to diagnose a Brigada installation and verify a configuration change safely."

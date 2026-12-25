@@ -230,6 +230,9 @@ pub(super) fn render_mode_bar(
 }
 
 pub(super) struct ShellRenderState<'a> {
+    pub(super) context: &'a super::codex::CodexUi,
+    pub(super) player: Option<&'a super::player::Player>,
+    pub(super) quota: Option<&'a super::quota::Quota>,
     pub(super) machine_diagnostics: &'a super::machine_diagnostics::MachineDiagnostics,
     pub(super) endpoints: &'a [ClientShellEndpoint],
     pub(super) active_endpoint_id: &'a ClientEndpointId,
@@ -259,13 +262,11 @@ pub(super) fn render_shell(
 ) -> ShellHitMap {
     let mut hits = ShellHitMap::default();
     if layout.mobile_header.height > 0 {
-        super::mobile::render_mobile_header(
-            buffer,
-            layout.mobile_header,
-            snapshot,
-            config,
-            &mut hits,
-        );
+        let mut header = layout.mobile_header;
+        if state.player.is_some() && header.height > 1 {
+            header.height -= 1;
+        }
+        super::mobile::render_mobile_header(buffer, header, snapshot, config, &mut hits);
     }
     if layout.sidebar.width > 0 {
         if state.endpoints.len() > 1 {
@@ -309,7 +310,14 @@ pub(super) fn render_shell(
             );
         }
     }
-    if layout.tab_bar.height > 0 {
+    if let Some(player) = state.player {
+        let area = if layout.mobile_header.height > 1 {
+            Rect::new(0, 1, layout.mobile_header.width, 1)
+        } else {
+            layout.tab_bar
+        };
+        player.draw(buffer, area, &config.palette, &mut hits.player);
+    } else if layout.tab_bar.height > 0 {
         render_tab_bar(
             buffer,
             layout.tab_bar,
