@@ -1,0 +1,13 @@
+[Unit]
+Description=Brigada local prompt archive
+
+[Service]
+ExecStart=/usr/bin/python3 -ISB %h/.local/lib/brigada/prompts.py watch
+Restart=on-failure
+RestartSec=10
+UMask=0077
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=default.target

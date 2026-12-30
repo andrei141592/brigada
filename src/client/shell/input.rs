@@ -684,18 +684,17 @@ impl ClientShellState {
                     return None;
                 }
                 let pane_id = self.focused_pane_id()?;
-                let cut = key.code == KeyCode::F(6) && key.modifiers.is_empty();
+                let cut = key.code == KeyCode::F(2) && key.modifiers.is_empty();
                 let undo = matches!(key.code, KeyCode::Char('z' | 'Z'))
-                    && key.modifiers == KeyModifiers::CONTROL;
-                if self.brigada_session
-                    && (cut || undo)
+                    && key.modifiers == KeyModifiers::CONTROL
+                    && self.brigada_session
                     && self.snapshot.as_ref().is_some_and(|snapshot| {
                         snapshot
                             .agents
                             .iter()
                             .any(|a| a.pane_id == pane_id && a.agent.as_deref() == Some("codex"))
-                    })
-                {
+                    });
+                if self.brigada_session && (cut || undo) {
                     if key.kind == KeyEventKind::Press {
                         // F7 is Codex's native Undo. Ctrl+Z would suspend it on Unix.
                         let keys: &[_] = if undo {

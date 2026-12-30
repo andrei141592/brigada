@@ -8,15 +8,15 @@ use tokio::sync::watch;
 #[derive(Default)]
 pub(super) struct CodexUi {
     updates: Option<watch::Receiver<crate::platform::CodexCounts>>,
-    counts: crate::platform::CodexCounts,
+    pub(super) counts: crate::platform::CodexCounts,
     opened: HashSet<String>,
 }
 
 impl CodexUi {
-    pub(super) fn sidebar_context(&self, id: &str) -> (bool, Option<u8>) {
+    pub(super) fn sidebar_context(&self, id: &str) -> (u64, Option<u8>) {
         self.counts
             .get(id)
-            .map(|&(count, _, used)| (count > 0, used))
+            .map(|&(count, _, used, _)| (count, used))
             .unwrap_or_default()
     }
 }
@@ -134,6 +134,7 @@ fn insert_count(cells: &mut [CellData], end: usize, count: u64) -> usize {
 impl ClientShellState {
     pub(crate) fn start_codex(&mut self) {
         if self.brigada_session {
+            self.config.project_icons = super::project_icons::ProjectIcons::load();
             self.load_agent_order();
             self.codex.updates = crate::platform::codex_counts();
         }
@@ -569,11 +570,11 @@ mod question_tests {
         state
             .codex
             .counts
-            .insert("waiting".into(), (1, true, Some(40)));
+            .insert("waiting".into(), (1, true, Some(40), 0));
         state
             .codex
             .counts
-            .insert("working".into(), (0, false, None));
+            .insert("working".into(), (0, false, None, 0));
         let mut buffer = Buffer::with_lines(["  ● project", "  ● project"]);
         for (y, id) in [(0, "waiting"), (1, "working")] {
             state.hits.agents.push((Rect::new(0, y, 11, 1), id.into()));

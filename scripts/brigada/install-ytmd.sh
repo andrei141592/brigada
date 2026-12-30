@@ -49,6 +49,25 @@ cat > "$launcher" <<'LAUNCH'
 set -eu
 [[ -n ${XDG_RUNTIME_DIR:-} && -O $XDG_RUNTIME_DIR && $(stat -c %a "$XDG_RUNTIME_DIR") == 700 ]] || exit 1
 umask 077
+# After a crash the app leaves its sockets behind and then fails with EADDRINUSE.
+# Remove only our own sockets that refuse connections, so nothing is listening.
+/usr/bin/python3 -IS -c '
+import os, socket, stat, sys
+for name in ("ytmdesktop-ipc", "ytmdesktop-ipc.http"):
+    path = os.path.join(sys.argv[1], name)
+    try:
+        info = os.lstat(path)
+        if not stat.S_ISSOCK(info.st_mode) or info.st_uid != os.getuid():
+            continue
+        with socket.socket(socket.AF_UNIX) as peer:
+            peer.settimeout(1)
+            peer.connect(path)
+    except ConnectionRefusedError:
+        if os.path.samestat(info, os.lstat(path)):
+            os.unlink(path)
+    except OSError:
+        pass
+' "$XDG_RUNTIME_DIR" || true
 exec "$HOME/.local/lib/youtube-music-desktop-app/youtube-music-desktop-app" --password-store=gnome-libsecret "$@"
 LAUNCH
 chmod 755 "$launcher"

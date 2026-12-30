@@ -1,0 +1,56 @@
+--- a/brigada-project-shell
++++ b/brigada-project-shell
+@@ -79,13 +79,28 @@
+     env = dict(os.environ, FZF_DEFAULT_OPTS='', FZF_DEFAULT_OPTS_FILE='/dev/null', SHELL='/usr/bin/bash')
+     result = subprocess.run(['/usr/bin/fzf', '--layout=reverse', '--scheme=default', '--tiebreak=begin,index', '--no-multi',
+                              '--prompt=Proiect sau folder › ', '--pointer=▸', '--border=rounded',
+-                             '--border-label= Brigada · Sesiune nouă ', '--header=Enter · Codex   Home / Esc · terminal',
++                             '--border-label= Brigada · Sesiune nouă ', '--header=Enter · alege agentul   Home / Esc · terminal',
+                              '--bind=ctrl-g:abort', '--cycle', '--no-hscroll', '--color=border:blue,pointer:cyan'],
+                             input='\n'.join(options)+'\n', text=True, stdout=subprocess.PIPE, env=env)
+     if result.returncode == 0:
+         return options.get(result.stdout.rstrip('\n'))
+
+
++def choose_agent(path):
++    options = {'Codex': 'codex', 'Claude Code': 'claude', 'Terminal': 'terminal'}
++    env = dict(os.environ, FZF_DEFAULT_OPTS='', FZF_DEFAULT_OPTS_FILE='/dev/null', SHELL='/usr/bin/bash')
++    result = subprocess.run(['/usr/bin/fzf', '--layout=reverse', '--no-multi', '--no-sort',
++                             '--prompt=Agent › ', '--pointer=▸', '--border=rounded',
++                             '--border-label= Brigada · ' + path.name + ' ',
++                             '--header=Enter · pornește   Esc · înapoi la proiecte',
++                             '--cycle', '--color=border:blue,pointer:cyan'],
++                            input='\n'.join(options)+'\n', text=True, stdout=subprocess.PIPE, env=env)
++    if result.returncode == 0:
++        return options.get(result.stdout.rstrip('\n'))
++    if result.returncode != 130:
++        raise OSError('alegerea agentului a eșuat')
++
++
+ def label_session(name):
+     """Use the originating pane even when focus has moved during selection."""
+     pane_id = os.environ.get('HERDR_PANE_ID')
+@@ -125,13 +140,20 @@
+             and os.environ.get('HERDR_SKIP_PICKER') != '1'):
+         mask = os.umask(0o077)
+         try:
+-            path = choose()
++            while True:
++                path = choose()
++                if not path or path == HOME:
++                    break
++                agent = choose_agent(path)
++                if agent:
++                    break
+             if path:
+                 os.chdir(path)
+                 os.environ['PWD'] = os.getcwd()
+                 if path != HOME:
+-                    shell_args = ['--rcfile', str(Path(__file__).resolve().parents[1] /
+-                                                   'lib/brigada/codex.bash'), '-i']
++                    if agent != 'terminal':
++                        init = HOME / f'.local/lib/brigada/{agent}.bash'
++                        shell_args = ['--rcfile', str(init), '-i']
+                     label_session(path.name)
+                     record(path)
+         except KeyboardInterrupt:

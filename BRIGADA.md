@@ -1,19 +1,33 @@
-# Brigada · Schimbări față de 5 decembrie 2026
+# Brigada v0.2.0 pentru Linux
 
-**25 decembrie 2026 · versiune sursă pentru Linux.** Brigada este un fork al
-[Herdr](https://github.com/herdrdev/herdr). Reperul este [commitul anterior de pe
-master al Brigada](https://github.com/andrei141592/brigada/commit/fc0f99a5c54e40e60270c4f91c20ebaef03bb924),
-din 5 decembrie 2026. La verificare, depozitul Brigada nu avea lansări în GitHub Releases.
+**30 decembrie 2026 · distribuție din surse** · [Instalare și recuperare](scripts/brigada/README.md) · [Ghid pentru agenți](.agents/skills/brigada/SKILL.md)
 
-De la acel commit, poți organiza agenții după câtă atenție necesită, urmări
-contextul și consumul pe zile, schimba conversația în același proiect și
-actualiza interfața în timp ce agenții lucrează. Clientul Linux integrează
-și comenzile audio, sursa de dictare și scurtături pentru Codex.
+Brigada este o distribuție independentă bazată pe Herdr. Versiunea Brigada
+este identificată prin tagul `brigada-v0.2.0`. Binarul păstrează numărul
+Herdr 0.9.5 pentru compatibilitate. Comenzile de actualizare Herdr folosesc
+distribuția originală.
 
-[Inventarul celor 85 de fișiere](scripts/brigada/diferente.csv) cuprinde
-39 de fișiere modificate și 46 noi, inclusiv documentația și inventarul.
-[Ghidul tehnic](scripts/brigada/README.md) descrie configurarea, comenzile,
-dezactivarea integrărilor și testele pentru fiecare funcție.
+## Noutăți față de [25 decembrie](https://github.com/andrei141592/brigada/compare/90efcb8e...brigada-v0.2.0)
+
+- Alege Codex, Claude Code sau un terminal după alegerea proiectului.
+  F2 taie linia în terminalele cu scurtături standard.
+- Lista Agents arată iconița proiectului și numărul de comprimări.
+  Clicurile păstrează ordinea agenților în modul grouped.
+- AI Quota include și fereastra Claude de cinci ore. Cu arhiva activată,
+  comută între Tokens și ~Time pe proiecte și pe zile.
+- [Arhivarea prompturilor](scripts/brigada/prompts.md) este opțională și
+  dezactivată implicit. Activarea separată păstrează textul integral local,
+  în clar, fără termen de ștergere. Include datele sensibile din mesaje.
+  Estimarea ~Time se bazează pe toate cuvintele trimise, inclusiv textul
+  lipit. Factorul implicit este 3 la un ritm de 150 de cuvinte pe minut.
+  [Poți regla factorul fără recompilare](scripts/brigada/README.md#ai-quota-și-superv).
+
+## Inventarul modificărilor față de Herdr
+
+Față de [baza din 5 decembrie](https://github.com/andrei141592/brigada/commit/fc0f99a5c54e40e60270c4f91c20ebaef03bb924),
+[inventarul](scripts/brigada/diferente.csv) cuprinde 40 de fișiere
+modificate și 58 noi. Detaliile de mai jos includ și funcțiile introduse
+în decembrie înainte de v0.2.0.
 
 ## Pornire pentru agenți
 
@@ -32,13 +46,19 @@ la instalare. Directoarele proiectelor și VoxCLI se pot configura separat.
 ## Organizarea agenților
 
 - **Creare și selectare.** În bara extinsă, `+` de lângă Agents deschide un
-  tab în spațiul curent. Cu selectorul local instalat, alegi proiectul.
+  tab în spațiul curent. Alegi proiectul, apoi Codex, Claude Code sau Terminal.
   Un clic pe rând focalizează agentul. Controlul de sortare rămâne separat.
 - **Nume mai clare.** Poți afișa direct numele tabului, inclusiv când este
   singurul din spațiu. Dacă două sesiuni se numesc `demo`, apar ca `demo1`
   și `demo2`, în ordinea afișată. Când rămâne una, revine la `demo`.
   Numele reale ale taburilor rămân intacte.
-- **Reordonare și parcare.** În `grouped`, trage agentul pe rândul dorit.
+- **Iconițe de proiect.** După cercul de stare apare același simbol pentru
+  toți agenții unui proiect local. Poți alege simbolurile în
+  [project-icons.json](scripts/brigada/README.md#lista-agents).
+- **Reordonare și parcare.** În `grouped`, clicul păstrează ordinea agenților
+  activi. După 10 minute fără prompt trimis sau răspuns, un agent trece
+  sub linie dacă nu lucrează. Îl poți consulta fără să-l reactivezi.
+  Un mesaj nou sau o nouă execuție îl readuce la finalul grupei active. Poți și să tragi agentul pe rândul dorit.
   Sub linia punctată îl parchezi, iar deasupra îl readuci. Pe linie schimbă
   grupa. Poți parca toți agenții. Cei noi intră în grupa activă. Dacă dai
   drumul în afara listei, mutarea se anulează.
@@ -59,8 +79,9 @@ la instalare. Directoarele proiectelor și VoxCLI se pot configura separat.
 
 | Indicator | Ce înseamnă |
 |---|---|
-| Procent după nume | Context ocupat în sesiunea Codex locală, inclusiv la agenții parcați. O conversație nouă începe la 0%. |
+| Procent după nume | Context ocupat în sesiunea locală Codex sau Claude Code (cu integrarea statusLine), inclusiv la agenții parcați. O conversație nouă începe la 0%. |
 | Nume roșu | Conversația Codex sau Claude Code a trecut prin cel puțin o comprimare. Marcajul dispare la o conversație nouă. |
+| `×2` lângă agent | Două comprimări ale conversației locale Codex sau Claude Code. La zero, contorul este ascuns. |
 | Număr de comprimări în subsol | Totalul pentru conversația Codex curentă, dacă bara include `context-used` și există loc. |
 | Bulină roșie sau × | Agent blocat, inclusiv o întrebare Codex care așteaptă răspuns. Turcoaz indică `Done`. |
 
@@ -86,7 +107,7 @@ laterală și se poate redimensiona trăgând separatorul.
   Barele se raportează la maximul propriu. La înălțime mică au prioritate
   zilele recente, iar totalul acoperă în continuare toată perioada.
 - **Projects.** Selectezi Today sau 7d și derulezi lista cu rotița. Vezi
-  milioane de tokeni și ponderea fiecărui proiect în consumul Codex local.
+  milioane de tokeni și ponderea fiecărui proiect în consumul local cumulat al Codex și Claude Code.
   Outside grupează activitatea din afara directorului de proiecte. Sursele
   și orele de citire diferă de cele ale istoricului Omarchy Agents.
 - **Ritmul de consum.** Pace weekly compară cota folosită cu timpul scurs.
@@ -129,9 +150,10 @@ pornire a serverului actualizat.
 
 ## Editare și imagini în Foot
 
-- În Codex, F6 taie linia logică prin Ctrl+E și Ctrl+U. Ctrl+Z trimite F7
-  pentru anulare, iar Ctrl+Y reinseră textul tăiat. Celelalte programe își
-  păstrează tastele obișnuite.
+- F2 trimite Ctrl+E și Ctrl+U în orice panou de terminal. În Codex, Claude
+  Code și Bash taie linia curentă. Ctrl+Y reinseră textul tăiat. Numai în
+  Codex, Ctrl+Z trimite F7 pentru anulare. F2 înlocuiește funcția proprie
+  a aplicației, inclusiv afișarea avertismentelor în Codex.
 - Lansarea Codex cu `TERM_PROGRAM=brigada` evită spațiul rezervat unei
   miniaturi Kitty invizibile în Foot. Pentru procesele vechi, clientul
   restrânge vizual rândurile goale și aliniază cursorul și clicurile cu
@@ -195,25 +217,8 @@ testelor nu sunt reutilizate pentru a omite verificări.
 | `scripts/brigada/dev.py check` | Fluxul complet `just check` cerut înainte de commit |
 | `git diff --check fc0f99a5` | Probleme de spațiere în diferențele fișierelor urmărite |
 
-**Rezultate locale anterioare documentării.** Au trecut 416 teste ale
-clientului, 6 verificări de arhitectură și 7 scenarii de scalare. Pe ecran
-au fost verificate câte șapte zile pentru Codex și Claude. Au trecut și
-verificările de formatare, Clippy, mentenanță, integrare și documentație.
-Testele dedicate acoperă inclusiv parcarea, ciornele, întrebările, imaginile,
-cursorul, întreruperea, transferurile, playerul și compilarea.
-
-**Verificarea finală pe Linux.** Au trecut toate cele 4.180 de teste
-executate prin nextest, cu alte 17 ignorate implicit. Doar testul de
-redescoperire `machine_api` a necesitat ascunderea instalării Herdr de
-sistem prin bubblewrap. Procedura este documentată în ghidul tehnic.
-Au trecut verificările de mentenanță, arhitectură și integrare. Testele
-documentației au trecut separat.
-
-**Ce rămâne de verificat.** SDK-ul Windows lipsește pe sistemul de test,
-deci etapa Windows din `just check` rămâne incompletă.
-Reluarea după repornire a fost
-testată cu un agent simulat. Rămân de confirmat reluarea unei conversații
-reale și compilarea pe un sistem fără cache. Instalarea și pornirea cu HOME
-gol au trecut folosind uneltele și cache-ul Rust existente. Cele patru teste
-de administrare, inclusiv refuzul conflictelor și restaurarea, fac parte
-din `ui-check` împreună cu pornirea izolată în tmux.
+Pe Linux, `scripts/brigada/test-install.sh --build` verifică instalarea și
+pornirea într-un HOME temporar. `python3 -B scripts/brigada/test-manage.py`
+verifică restaurarea configurației, permisiunile și refuzul conflictelor.
+`scripts/brigada/test-restore.sh` folosește un agent simulat. Vezi și
+[procedura pentru o instalare Herdr existentă](scripts/brigada/README.md#compilare-și-verificări-pe-nexus).

@@ -2352,6 +2352,7 @@ async fn run_client_loop(
                         let (effects, notification_repaint) = shell.tick_notifications(now);
                         shell.tick_codex(&mut outcome);
                         outcome.repaint |= notification_repaint
+                            | shell.tick_agent_activity(now)
                             | shell.tick_quota()
                             | shell.tick_player()
                             | shell.tick_copy_feedback(now)

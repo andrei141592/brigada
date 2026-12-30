@@ -23,7 +23,7 @@ PICKER = BIN / "brigada-project-shell"
 CONFIG = Path(os.getenv("BRIGADA_CONFIG_PATH") or HOME / ".config/brigada/config.toml")
 PLAYER = Path(os.getenv("XDG_CONFIG_HOME") or HOME / ".config") / "brigada/player.json"
 STATE = Path(os.getenv("XDG_STATE_HOME") or HOME / ".local/state")
-FILES = ("launcher", "ui.py", "manage.py", "fresh.py", "codex.bash", "claude.bash")
+FILES = ("launcher", "ui.py", "manage.py", "fresh.py", "codex.bash", "claude.bash", "claude-context.py")
 DEFAULTS = f'''onboarding = false
 
 [terminal]

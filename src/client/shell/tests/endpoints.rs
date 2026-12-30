@@ -3087,13 +3087,14 @@ fn agent_close_is_only_available_on_the_active_machine() {
 }
 
 #[test]
-fn brigada_f6_and_ctrl_z_edit_only_the_focused_codex_line() {
+fn brigada_f2_cuts_in_any_focused_pane_and_ctrl_z_remains_codex_only() {
     use crate::input::TerminalKey;
     use crate::protocol::ClientPaneInputEvent;
     use crossterm::event::KeyCode;
-    for (brigada, kind, pane, cut) in [
+    for (brigada, kind, pane, codex_undo) in [
         (true, "codex", "pane_1", true),
         (false, "codex", "pane_1", false),
+        (true, "claude", "pane_1", false),
         (true, "pi", "pane_1", false),
         (true, "codex", "pane_2", false),
     ] {
@@ -3105,18 +3106,20 @@ fn brigada_f6_and_ctrl_z_edit_only_the_focused_codex_line() {
         a.pane_id = pane.into();
         snap.agents.push(a);
         state.set_snapshot(Box::new(snap));
-        let f8 = state.handle_input_bytes(b"\x1b[19~");
-        assert!(matches!(f8.requests.as_slice(),
-            [ClientMessage::ClientShellPaneInput { events, .. }]
-                if events.as_slice() == [ClientPaneInputEvent::from_terminal_key(
-                    TerminalKey::new(KeyCode::F(8), KeyModifiers::empty())).unwrap()]
-        ));
+        for (number, bytes) in [(5, b"\x1b[15~"), (6, b"\x1b[17~"), (8, b"\x1b[19~")] {
+            let result = state.handle_input_bytes(bytes);
+            assert!(matches!(result.requests.as_slice(),
+                [ClientMessage::ClientShellPaneInput { events, .. }]
+                    if events.as_slice() == [ClientPaneInputEvent::from_terminal_key(
+                        TerminalKey::new(KeyCode::F(number), KeyModifiers::empty())).unwrap()]
+            ));
+        }
         let undo = state.handle_input_bytes(b"\x1a");
         let [ClientMessage::ClientShellPaneInput { pane_id, events }] = &undo.requests[..] else {
             panic!("expected one input batch: {:?}", undo.requests)
         };
         assert_eq!(pane_id, "pane_1");
-        let expected = if cut {
+        let expected = if codex_undo {
             TerminalKey::new(KeyCode::F(7), KeyModifiers::empty())
         } else {
             TerminalKey::new(KeyCode::Char('z'), KeyModifiers::CONTROL)
@@ -3125,12 +3128,12 @@ fn brigada_f6_and_ctrl_z_edit_only_the_focused_codex_line() {
             events.as_slice(),
             &[ClientPaneInputEvent::from_terminal_key(expected).unwrap()]
         );
-        let result = state.handle_input_bytes(b"\x1b[17~");
+        let result = state.handle_input_bytes(b"\x1bOQ");
         let [ClientMessage::ClientShellPaneInput { pane_id, events }] = &result.requests[..] else {
             panic!("expected one input batch: {:?}", result.requests)
         };
         assert_eq!(pane_id, "pane_1");
-        if cut {
+        if brigada {
             let expected = ['e', 'u'].map(|c| {
                 ClientPaneInputEvent::from_terminal_key(TerminalKey::new(
                     KeyCode::Char(c),
@@ -3139,14 +3142,8 @@ fn brigada_f6_and_ctrl_z_edit_only_the_focused_codex_line() {
                 .unwrap()
             });
             assert_eq!(events.as_slice(), expected.as_slice());
-            assert!(state
-                .handle_input_bytes(b"\x1b[17;1:2~")
-                .requests
-                .is_empty());
-            assert!(state
-                .handle_input_bytes(b"\x1b[17;1:3~")
-                .requests
-                .is_empty());
+            assert!(state.handle_input_bytes(b"\x1b[1;1:2Q").requests.is_empty());
+            assert!(state.handle_input_bytes(b"\x1b[1;1:3Q").requests.is_empty());
         } else {
             assert_eq!(events.len(), 1);
         }
@@ -3498,4 +3495,112 @@ fn grouped_parking_keeps_agents_available_and_allows_an_empty_active_group() {
     let active = state.hits.agents[0].0.y;
     drag(&mut state, 2, active);
     assert!(state.hits.agents[2].0.y < state.hits.parking_line.y);
+}
+
+#[test]
+fn brigada_reactivates_on_delivered_message_not_draft_or_focus() {
+    use std::time::{Duration, Instant};
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    state.brigada_session = true;
+    let mut snap = snapshot();
+    let mut other = agent("other", AgentStatus::Working, 2);
+    other.pane_id = "pane_2".into();
+    other.focused = false;
+    snap.agents = vec![agent("first", AgentStatus::Idle, 1), other];
+    state.set_snapshot(Box::new(snap.clone()));
+    state.set_pane_surface(surface());
+    let now = Instant::now();
+    state.tick_agent_activity(now);
+    let parked = |s: &ClientShellState, id| s.config.is_parked(&ClientEndpointId::Local, id);
+    assert!(!state.tick_agent_activity(now + Duration::from_secs(599)));
+    assert!(!parked(&state, "pane_1"));
+    // Repeated snapshots with the same focus are not a user interaction.
+    state.set_snapshot(Box::new(snap.clone()));
+    assert!(state.tick_agent_activity(now + Duration::from_secs(600)));
+    assert!(parked(&state, "pane_1"));
+    assert!(!parked(&state, "pane_2"));
+    state.compose(106, 40).unwrap();
+    assert_eq!(state.hits.agents[0].1, "pane_2");
+    assert!(state.hits.agents[1].0.y > state.hits.parking_line.y);
+    state.handle_input_bytes(b"draft");
+    state.handle_input_bytes(b"\x1b[200~paste\x1b[201~");
+    snap.focused_pane_id = Some("pane_2".into());
+    state.set_snapshot(Box::new(snap.clone()));
+    snap.focused_pane_id = Some("pane_1".into());
+    state.set_snapshot(Box::new(snap.clone()));
+    state.tick_agent_activity(now + Duration::from_secs(601));
+    assert!(parked(&state, "pane_1"));
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    state
+        .codex
+        .counts
+        .insert("pane_1".into(), (0, false, None, stamp));
+    state.tick_agent_activity(now + Duration::from_secs(602));
+    assert!(!parked(&state, "pane_1"));
+    state.compose(106, 40).unwrap();
+    assert_eq!(state.hits.agents[0].1, "pane_2");
+    assert_eq!(state.hits.agents[1].1, "pane_1");
+    assert!(state.hits.agents[1].0.y < state.hits.parking_line.y);
+    snap.agents[1].agent_status = AgentStatus::Done;
+    state.set_snapshot(Box::new(snap.clone()));
+    state.tick_agent_activity(now + Duration::from_secs(603));
+    assert!(parked(&state, "pane_2"));
+    snap.agents[1].agent_status = AgentStatus::Working;
+    state.set_snapshot(Box::new(snap));
+    state.tick_agent_activity(now + Duration::from_secs(604));
+    assert!(!parked(&state, "pane_2"));
+}
+
+#[test]
+fn brigada_grouped_recency_ignores_hover_and_respects_drag_in_progress() {
+    use std::time::{Duration, Instant};
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    state.brigada_session = true;
+    let mut snap = snapshot();
+    let mut other = agent("other", AgentStatus::Idle, 2);
+    other.pane_id = "pane_2".into();
+    other.focused = false;
+    snap.agents = vec![agent("first", AgentStatus::Idle, 1), other];
+    state.set_snapshot(Box::new(snap));
+    state.set_pane_surface(surface());
+    let now = Instant::now();
+    state.tick_agent_activity(now);
+    state.compose(106, 40).unwrap();
+    let second = state.hits.agents[1].0;
+    for kind in [
+        MouseEventKind::Down(MouseButton::Left),
+        MouseEventKind::Up(MouseButton::Left),
+    ] {
+        state.handle_raw_events(vec![RawInputEvent::Mouse(MouseEvent {
+            kind,
+            column: second.x + 1,
+            row: second.y,
+            modifiers: KeyModifiers::NONE,
+        })]);
+    }
+
+    state.compose(106, 40).unwrap();
+    assert_eq!(state.hits.agents[0].1, "pane_1");
+    assert_eq!(state.hits.agents[1].1, "pane_2");
+    let row = state.hits.agents[0].0;
+    let mouse = |kind| {
+        RawInputEvent::Mouse(MouseEvent {
+            kind,
+            column: row.x + 1,
+            row: row.y,
+            modifiers: KeyModifiers::NONE,
+        })
+    };
+    state.handle_raw_events(vec![
+        mouse(MouseEventKind::Moved),
+        mouse(MouseEventKind::Down(MouseButton::Left)),
+    ]);
+    assert!(!state.tick_agent_activity(now + Duration::from_secs(601)));
+    state.agent_press = None;
+    assert!(state.tick_agent_activity(now + Duration::from_secs(601)));
+    assert!(state.config.is_parked(&ClientEndpointId::Local, "pane_1"));
+    assert!(state.config.is_parked(&ClientEndpointId::Local, "pane_2"));
 }

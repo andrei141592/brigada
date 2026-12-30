@@ -24,6 +24,7 @@ pub(crate) struct ClientShellConfig {
     pub(super) hide_tab_bar_when_single_tab: bool,
     pub(super) spaces: SpacesSidebarConfig,
     pub(super) agents: crate::config::AgentsSidebarConfig,
+    pub(super) project_icons: Option<super::project_icons::ProjectIcons>,
     pub(super) grouped_ranks:
         HashMap<ClientEndpointId, HashMap<String, super::agent_drag::AgentRank>>,
     pub(super) agent_panel_sort: crate::config::AgentPanelSortConfig,
@@ -104,6 +105,8 @@ pub(super) struct ShellHitMap {
     pub(super) agent_close: Rect,
     pub(super) stop: Option<(Rect, String)>,
     pub(super) quota_refresh: Rect,
+    pub(super) projects_tokens: Rect,
+    pub(super) projects_words: Rect,
     pub(super) projects_today: Rect,
     pub(super) projects_week: Rect,
     pub(super) projects_body: Rect,
@@ -923,6 +926,7 @@ pub(crate) struct ClientShellState {
     pub(super) overlay: Option<ClientShellOverlay>,
     pub(super) previous_pane_id: Option<String>,
     pub(super) pane_mouse_gesture: Option<ClientPaneMouseGesture>,
+    pub(super) agent_check: Option<std::time::Instant>,
     pub(super) agent_press: Option<super::agent_drag::AgentPress>,
     pub(super) agent_close_hover: Option<(Rect, bool)>,
     pub(super) link_hover: Option<super::link_hover::LinkHover>,
@@ -1103,6 +1107,7 @@ impl ClientShellState {
             overlay,
             previous_pane_id: None,
             pane_mouse_gesture: None,
+            agent_check: None,
             agent_press: None,
             agent_close_hover: None,
             link_hover: None,
@@ -1612,6 +1617,7 @@ impl ClientShellState {
                 Some(_) => {}
             }
         }
+        self.reset_agent_activity_on_boot(&snapshot);
         self.snapshot = Some(snapshot);
         self.reconcile_pending_workspace_highlight();
         let pending_surface = self.pending_pane_surface.take();

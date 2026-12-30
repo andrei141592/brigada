@@ -75,6 +75,7 @@ pub(super) fn displayed_agents<'a>(
                 .and_then(|ranks| ranks.get(&r.agent.pane_id))
                 .copied()
                 .unwrap_or_default()
+                .key()
         });
     }
     rows

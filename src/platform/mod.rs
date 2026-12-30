@@ -1069,8 +1069,8 @@ pub(crate) fn shared_ssh_control_path(
     ))
 }
 
-/// Local pane ID to compactions, pending question and context percentage.
-pub(crate) type CodexCounts = std::collections::HashMap<String, (u64, bool, Option<u8>)>;
+/// Local pane ID to compactions, pending question, context percent and last message (Unix ms).
+pub(crate) type CodexCounts = std::collections::HashMap<String, (u64, bool, Option<u8>, u64)>;
 
 #[cfg(not(target_os = "linux"))]
 pub(crate) fn codex_counts() -> Option<tokio::sync::watch::Receiver<CodexCounts>> {

@@ -2087,6 +2087,14 @@ impl ClientShellState {
                     outcome.repaint = true;
                     return;
                 }
+                let words = super::contains(self.hits.projects_words, point);
+                if words || super::contains(self.hits.projects_tokens, point) {
+                    if let Some(projects) = self.quota.as_mut().and_then(|q| q.projects.as_mut()) {
+                        projects.select_metric(words);
+                        outcome.repaint = true;
+                    }
+                    return;
+                }
                 let week = super::contains(self.hits.projects_week, point);
                 if week || super::contains(self.hits.projects_today, point) {
                     if let Some(projects) = self.quota.as_mut().and_then(|q| q.projects.as_mut()) {

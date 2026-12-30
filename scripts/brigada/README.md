@@ -1,6 +1,6 @@
 # Brigada pe Linux
 
-[Ce s-a schimbat](../../BRIGADA.md) · [Skill pentru agenți](../../.agents/skills/brigada/SKILL.md)
+[Ce s-a schimbat](../../BRIGADA.md) · [Skill pentru agenți](../../.agents/skills/brigada/SKILL.md) · [Arhivă SQLite pentru prompturi](prompts.md)
 
 ## Instalare dintr-o clonă curată
 
@@ -35,8 +35,9 @@ Verificările nu descarcă nimic și nu pornesc sesiuni.
 
 Pornește `brigada` într-un terminal. Selectorul inclus acceptă un nume
 relativ la directorul de proiecte, o cale absolută, `~/…`, `./…` sau Enter
-pentru directorul curent. Primești Bash. Rulează `codex` sau `claude` dacă
-ai instalat și autorizat acel program. Pentru lansare directă într-un panou
+pentru Bash în directorul curent. După alegerea unui director, folosește
+1 sau Enter pentru Codex, 2 pentru Claude Code, 3 pentru terminal sau 0
+pentru revenire. Agentul ales trebuie să fie instalat și autorizat. Pentru lansare directă într-un panou
 nou, selectorul recunoaște `BRIGADA_START_AGENT=codex` sau `claude`.
 Nu exporta această variabilă global.
 
@@ -80,7 +81,7 @@ Reload Config sau la următoarea pornire. Playerul recitește lista la atașare.
 |---|---|---|
 | `BRIGADA_CONFIG_PATH` | `~/.config/brigada/config.toml` | Cale absolută alternativă, păstrată în mediu și după instalare |
 | `BRIGADA_SOURCE` | Clona reținută în `source.json` | Directorul sursă pentru `reload-ui --build` după mutarea clonei |
-| `BRIGADA_PROJECTS_DIR` | `~/Projects` în selector | Setează explicit o cale absolută pentru a activa și raportul Codex fără pluginul Omarchy |
+| `BRIGADA_PROJECTS_DIR` | `~/Projects` în selector | Setează explicit o cale absolută pentru a activa și raportul pe proiecte fără pluginul Omarchy |
 | `BRIGADA_VOXCLI_DIR` | `~/Projects/voxcli` | Director de încredere din care se importă `mic_route.py` |
 
 Variabilele se setează înainte de pornire. Omarchy Agents, VoxCLI, Winamp,
@@ -249,6 +250,8 @@ Valoarea implicită anterioară este 900. Clic pe Refresh trimite
 `omarchy-shell omarchy.agents refresh`. „sent” confirmă trimiterea, „failed”
 indică o eroare. Butonul se reactivează după 5 secunde.
 
+Claude afișează separat consumul și resetarea sesiunii de 5 ore când Omarchy Agents furnizează o fereastră activă.
+
 Pace weekly arată consumul minus ținta liniară săptămânală, în puncte
 procentuale. Dacă primul credit de resetare expiră înaintea resetării
 săptămânale, FREE RESET arată timpul rămas pentru folosirea lui manuală.
@@ -263,6 +266,37 @@ Semnul ~ marchează o estimare. Modelele, cache-ul și consumul pe alte
 dispozitive pot schimba raportul dintre tokeni și cotă. Fără o bază de
 calcul (zile lipsă, consum zero sau conturi separate), Today left arată
 punctele procentuale rămase pentru azi.
+
+Cu [arhiva de prompturi](prompts.md) activă înainte de atașare, în loc de
+Projects apar butoanele Tokens și ~Time. Pe bare înguste Tokens devine Tok.
+~Time afișează durata estimată de rostire înmulțită implicit cu 3 pentru
+toate prompturile Codex și Claude Code, inclusiv textul tastat și lipit.
+Formula în minute este `cuvinte × multiplicator / 150`. Baza de 150 de
+cuvinte pe minut este un
+[reper de vorbire](https://students.unimelb.edu.au/academic-support/academic-skills/communication-skills-study-assessment/oral-assessments/speaking-clearly)
+fără calibrare individuală. Sub un minut apare <1m, apoi minute rotunjite
+și ore (de exemplu 1h05m), inclusiv peste 24h. Ponderile și barele folosesc
+numărul de cuvinte înainte de rotunjire. Pentru 150 de cuvinte apar 3m.
+
+Pentru reglaj fără compilare, editează
+`${XDG_CONFIG_HOME:-~/.config}/brigada/prompt-time.json`. Exemplu
+`{"multiplier":3}`. Valori întregi de la 1 la 100, unde 1 arată durata
+simplă de rostire. Un fișier absent sau invalid revine la 3. Modificările
+se aplică la clic pe ~Time sau în cel mult 15 s în condiții normale.
+Verifică valoarea efectivă cu
+`python3 -ISB scripts/brigada/prompt-words.py | jq .multiplier`.
+Baza SQLite rămâne neschimbată.
+
+Today și 7d aleg intervalul listei de proiecte. Graficul arată
+totalul pe zile locale, de la începutul arhivei, pentru cel mult șapte zile.
+Prima zi poate fi incompletă. Numerele contează, semnele de punctuație
+izolate nu contează, iar formele cu cratimă sau apostrof interior sunt un
+singur cuvânt. Se include și textul lipit sau codul trimis în prompt.
+Cotele de sus rămân independente. Tokens revine la consumul de tokeni.
+Modul implicit la reatașare este Tokens. Cititorul SQLite deschide baza doar
+pentru citire la 15 s, la selectarea ~Time și la Refresh. Clientul primește
+doar agregate. Verifică prin `python3 -ISB scripts/brigada/test-prompt-words.py`
+și `scripts/brigada/test-live.sh` după compilare.
 
 Sub Projects, fiecare serviciu cu istoric are un total și consumul zilnic
 din ultimele șapte zile calendaristice, cu ziua curentă prima. Barele sunt
@@ -287,9 +321,13 @@ e nevoie de mai mult sau consumul recent este zero. Dacă lipsesc date
 anterioare ferestrei de patru ore sau raportul este incomplet, culoarea
 rămâne neutră. O țintă deja atinsă apare verde.
 
-Projects și Still need folosesc o singură citire locală a sesiunilor Codex
-prin scriptul inclus în binar, adaptat din andrei.quota/projects.py.
-Acesta păstrează gruparea pe proiecte și adaugă totalul tokens_4h.
+Projects adună consumul local Codex și Claude Code după directorul de lucru.
+Scriptul inclus în binar, adaptat din andrei.quota/projects.py, citește
+sesiunile Codex și fișierele JSONL din `$CLAUDE_CONFIG_DIR/projects`
+(implicit `~/.claude/projects`), inclusiv sesiunile subagenților.
+Pentru Claude adună tokenii de intrare, ieșire, scriere și citire din cache
+o singură dată pe răspuns. Ritmul Still need pentru Codex folosește exclusiv
+consumul Codex din ultimele patru ore. Test cu `python3 -ISB scripts/brigada/test-usage.py`.
 Clic pe Today (implicit) sau 7d pentru ultimele șapte zile calendaristice,
 inclusiv azi. Când lista depășește spațiul,
 numărul din paranteze arată totalul proiectelor. Pe bare înguste poate
@@ -304,7 +342,8 @@ python3 -IS scripts/brigada/codex-usage.py
 python3 -IS scripts/brigada/test-usage.py
 ```
 
-Scanarea pornește dacă există projects.py al pluginului sau este definit BRIGADA_PROJECTS_DIR. Pentru Today
+Scanarea pornește dacă există projects.py al pluginului, dacă este definit
+BRIGADA_PROJECTS_DIR sau dacă există baza locală de prompturi. Pentru Today
 se însumează doar rândurile cu age egal cu 0. Totalurile pot diferi de
 Omarchy Agents deoarece folosesc surse și momente de citire diferite.
 
@@ -368,15 +407,33 @@ Pentru celelalte taburi urmărește evenimentele din fișierul conversației la
 două secunde. După răspuns revine culoarea stării curente.
 
 În Agents, lângă numele tabului, procentul indică spațiul ocupat în
-contextul sesiunii Codex locale, inclusiv pentru agenții parcați.
-Clientul citește ultimul eveniment complet `token_count` cu date de utilizare.
+contextul sesiunii locale Codex sau Claude Code, inclusiv pentru agenții parcați.
+Pentru Codex, clientul citește ultimul eveniment complet `token_count` cu date de utilizare.
 Pentru Codex 0.180.0 scade 12.000 de tokeni din totalul ultimului răspuns
 și din capacitatea ferestrei, apoi rotunjește procentul la întreg.
 O sesiune Codex nouă pornește la 0%. După comprimare, procentul reapare
-la următoarea măsurătoare. Claude Code și conexiunile la distanță nu
-furnizează această măsurătoare aici.
+la următoarea măsurătoare. Conexiunile la distanță nu furnizează această măsurătoare aici.
+
+Pentru Claude Code, instalatorul include `claude-context.py`. Activează-l
+în `~/.claude/settings.json` după salvarea unei copii. Dacă există deja o
+comandă `statusLine.command`, pune înaintea ei
+`python3 -ISB "$HOME/.local/lib/brigada/claude-context.py" | `.
+Dacă nu există, exemplul de mai jos păstrează bara Claude fără text suplimentar.
+
+```json
+{"statusLine":{"type":"command","command":"python3 -ISB \"$HOME/.local/lib/brigada/claude-context.py\" >/dev/null"}}
+```
+
+Filtrul transmite datele nemodificate comenzii existente. În Brigada scrie
+doar procentul `context_window.used_percentage` raportat de Claude, în
+`~/.cache/brigada/claude-context/<session_id>`. Clientul ignoră valori
+anterioare pornirii sesiunii. Pentru revenire restaurează comanda inițială.
+Test cu Claude Code și furnizor local prin `scripts/brigada/test-codex.sh stop-claude`.
 
 În lista Agents, după prima comprimare, numele tabului devine roșu.
+Lângă numele agentului apare numărul de comprimări din conversație,
+de exemplu `codex ×2`. La zero nu apare niciun contor. Dacă lipsește
+rândul agentului, contorul apare după procentul de pe tab, când încape.
 Dacă rândurile nu includ un tab, se colorează numele agentului. Bulina
 păstrează starea curentă. Marcajul urmărește conversația locală Codex
 sau Claude Code și dispare la o conversație nouă, inclusiv în același
@@ -399,22 +456,24 @@ verificarea barei pe un singur rând. Pentru fișiere incomplete,
 schimbări de conversație și ambiguități, rulează
 `python3 -ISB scripts/brigada/test-context.py`.
 
-## Ștergerea liniei în Codex
+## Ștergerea liniei în Brigada
 
-În sesiunea `brigada`, F6 fără modificatori trimite Ctrl+E și Ctrl+U în
-panoul focalizat identificat drept Codex. În editorul standard Codex,
-cursorul ajunge la sfârșitul liniei și textul liniei este tăiat.
-Ctrl+Z trimite F7 pentru Undo în Codex și poate recupera linia după F6.
-În panourile Codex din Brigada, Ctrl+Z nu mai suspendă procesul.
-Ctrl+Y lipește ultimul text tăiat la poziția cursorului. F6 nu trimite
-Enter sau Ctrl+C. Se aplică și în timpul unei sarcini. În meniurile interne
-Codex sau cu taste personalizate, efectul depinde de modul activ în Codex.
+În modul terminal, F2 fără modificatori trimite Ctrl+E și Ctrl+U în panoul
+focalizat, indiferent de agent. În Codex, Claude Code și Bash cu tastele
+standard, cursorul ajunge la sfârșitul liniei și textul liniei este tăiat.
+F2 nu trimite Enter sau Ctrl+C. Ctrl+Y reinseră textul tăiat. În Codex,
+Ctrl+Z trimite F7 pentru Undo și nu suspendă procesul. F5 trece la aplicație.
 
 Ferestrele de dialog Brigada și scurtăturile configurate explicit au
-prioritate. Celelalte programe păstrează F6 și Ctrl+Z. Testul izolat al rutării
-este `just test-one brigada_f6`.
+prioritate. Aplicațiile nu mai primesc F2 pentru funcțiile lor proprii,
+inclusiv lista de avertismente Codex. În alte editoare și meniuri efectul
+depinde de comenzile asociate cu Ctrl+E și Ctrl+U.
 
-Pe Nexus, Hyprland interceptează F8 pentru VoxCLI. Înainte de schimbarea
+Teste izolate cu `scripts/brigada/dev.py test-one brigada_f2`,
+`scripts/brigada/test-codex.sh cut-line` și
+`scripts/brigada/test-codex.sh cut-line-claude`.
+
+Pe Nexus, Hyprland folosește F6 pentru muzică și F8 pentru VoxCLI. Înainte de schimbarea
 unei taste verifică și scurtăturile sistemului cu `hyprctl binds -j` și
 `omarchy menu keybindings --print`, apoi Foot, Brigada și Codex. Testul
 în tmux ocolește scurtăturile desktopului.
@@ -429,6 +488,23 @@ din tab fără prefixul spațiului, inclusiv pentru un singur tab.
 rows = [["state_icon", "machine", "tab"], ["agent"]]
 ```
 
+Dacă primul element este `state_icon`, Brigada afișează după el o iconiță
+pentru proiectele locale din `BRIGADA_PROJECTS_DIR` (implicit `~/Projects`).
+Subdirectoarele și sesiunile redenumite păstrează iconița proiectului.
+Directorul `Archived` este exclus. Pe rânduri foarte înguste, procentul
+de context are prioritate.
+
+Poți alege câte un caracter de o coloană pentru fiecare director în
+`${XDG_CONFIG_HOME:-~/.config}/brigada/project-icons.json`. De exemplu,
+
+```json
+{"player": "♫", "demo": "★"}
+```
+
+Pentru celelalte proiecte, simbolul se alege automat după numele directorului.
+Elimină o intrare pentru a reveni la simbolul automat. Reîncarcă interfața
+cu `brigada reload-ui` după modificări.
+
 Bifa apare în ultimele cinci coloane ale rândului, la cel mult o linie de
 centrul bifei. Cât timp e ascunsă nu primește clicuri. Pe butonul de trei
 coloane se afișează „Închide” și fundalul roșu. Un clic stânga pe ✓
@@ -436,14 +512,29 @@ coloane se afișează „Închide” și fundalul roșu. Un clic stânga pe ✓
 este dezactivată. Închiderea cere apăsare și eliberare pe aceeași bifă
 fără tragere. Un clic în restul rândului focalizează agentul.
 
-În modul `grouped`, trage agentul cu butonul stâng până pe rândul dorit.
+În `grouped`, doar un prompt trimis sau un mesaj returnat de agent
+resetează cele 10 minute. Clicul, focusul, tastarea, lipirea unei ciorne
+și derularea nu mută agentul și nu prelungesc intervalul. Înregistrările
+interne de raționament și rezultatele uneltelor nu contează ca mesaje.
+Pe Linux, cititorul local verifică incremental conversațiile Codex și Claude
+Code la două secunde. Pentru cronometru transmite doar ora ultimului mesaj.
+La reatașare se folosește aceeași oră. Fără o măsurătoare se acordă inițial
+10 minute. Clientul verifică grupa o dată pe secundă.
+
+Agenții care lucrează rămân deasupra liniei. Starea de lucru nu resetează
+cronometrul. La expirare, un agent care nu lucrează trece sub linie.
+Un mesaj nou sau începerea unei execuții îl readuce la sfârșitul grupei
+active. Ordinea celorlalți agenți rămâne stabilă.
+
+Pentru o mutare manuală, trage agentul cu butonul stâng până pe rândul dorit.
 Rândul evidențiat indică poziția finală. Pentru parcare, trage sub linia
 punctată. Pentru revenire, trage deasupra ei. Pe linie, agentul schimbă
 grupa, inclusiv când toți sunt parcați. Parcarea schimbă doar poziția
 în listă. Sesiunile și notificările continuă normal. Agenții noi intră
 deasupra liniei. Eliberarea în afara listei anulează
-mutarea. Ordinea se păstrează în clientul curent și la revenirea din
-`priority`. Se resetează la reatașare. Taburile și spațiile rămân pe loc.
+mutarea. Parcarea manuală are prioritate până la următorul mesaj
+sau la începutul unei noi execuții. Modul `priority` păstrează regulile lui
+de sortare. Ordinea manuală se resetează la reatașare. Taburile și spațiile rămân pe loc.
 Pentru restaurarea manuală la reatașare, clientul citește opțional
 `agent-order.json` din directorul sesiunii Brigada, lângă `herdr.sock`.
 Formatul este `{"active":["w1:p1"],"parked":["w1:p2"]}`, cu ID-uri locale
@@ -508,6 +599,14 @@ La refuz, `retained` include motivul verificării eșuate.
 Doar pentru selectorul personalizat vechi de pe Nexus, instalează `fresh.py`, `launcher`, `codex.bash` și `claude.bash` în
 `~/.local/lib/brigada/`. Selectorul `~/.local/bin/brigada-project-shell`
 folosește `project-shell.patch` (`patch -p1` din directorul selectorului).
+Pentru alegerea interactivă aplică apoi `project-agent.patch` tot cu
+`patch -p1` pe selectorul Python cu fzf. Verifică mai întâi cu `--dry-run`.
+Enter pe proiect deschide lista Codex, Claude Code și Terminal. Folosește
+săgețile și Enter sau Esc pentru revenire. Home deschide direct terminalul.
+Modificarea se aplică taburilor noi. Pentru revenire folosește `patch -R -p1`
+cu același fișier. Testează cu `scripts/brigada/test-picker.sh` pentru
+selectorul portabil și `scripts/brigada/test-picker.sh ~/.local/bin/brigada-project-shell`
+pentru cel cu fzf. Testele folosesc tmux și agenți simulați.
 Textul de sincronizat în instrucțiunile comune este în
 `fresh-instructions.md`. Verifică prin `scripts/brigada/test-codex.sh fresh`
 și `scripts/brigada/test-codex.sh claude` cu selectorul local instalat. Scenariul `fresh` verifică păstrarea unei ciorne în destinație. Testul creează două taburi izolate, respinge
@@ -551,6 +650,9 @@ Backspace, Enter sau Esc. Plierea și clicul în terminal restituie focusul.
   și CORS sunt dezactivate. Nu activa Allow browser communication.
   Lansatorul este `~/.local/bin/youtube-music-desktop-app`. La închiderea
   ferestrei aplicația rămâne în tray. Quit o oprește.
+  După o cădere, socketurile rămase blochează pornirea cu EADDRINUSE.
+  Lansatorul le șterge numai dacă aparțin utilizatorului și refuză
+  conexiunea. Test izolat: `python3 scripts/brigada/test-ytmd-launcher.py`.
   Instalările noi pornesc pe pagina principală. Pentru un profil existent,
   în Settings → Playback dezactivează „Continue where you left off” și
   repornește aplicația prin Quit. În versiunea 2.1.0, restaurarea în

@@ -1,4 +1,4 @@
-"""Isolated rolling-window checks for the embedded Codex report."""
+"""Isolated checks for combined projects and Codex activity."""
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -31,4 +31,34 @@ with tempfile.TemporaryDirectory() as tmp:
     assert read(root, root, now)["tokens_4h"] == 0
     file.write_text(older + recent + '{"type":"token_usage_record",\n')
     assert read(root, root, now)["tokens_4h"] is None
-print("Four-hour usage OK")
+
+    context = dict(type="turn_context", payload=dict(cwd=str(root / "demo")))
+    file.write_text(json.dumps(context) + "\n" + older + recent)
+    claude = root / "claude"
+    folder = claude / "projects" / "demo"
+    agents = folder / "session" / "subagents"
+    agents.mkdir(parents=True)
+
+    def assistant(key, age, cwd, output=4):
+        stamp = datetime.fromtimestamp(now - age * 86400, timezone.utc).isoformat()
+        usage = dict(input_tokens=1, cache_creation_input_tokens=2,
+                     cache_read_input_tokens=3, output_tokens=output,
+                     cache_creation=dict(ephemeral_5m_input_tokens=2))
+        return json.dumps(dict(type="assistant", cwd=str(cwd), timestamp=stamp,
+                               message=dict(id=key, usage=usage))) + "\n"
+
+    demo = root / "demo" / "nested"
+    today = assistant("one", 0, demo)
+    session = folder / "session.jsonl"
+    session.write_text(assistant("one", 0, demo, 1) + today * 2 +
+                       assistant("old", 7, demo) + assistant("outside", 0, "/") +
+                       assistant("unfinished", 0, demo).rstrip())
+    (agents / "agent.jsonl").write_text(today + assistant("two", 6, root / "other"))
+    data = read(root, root, now, claude)
+    assert not data["partial"] and data["tokens_4h"] == 18
+    assert {(r["name"], r["age"]): r["tokens"] for r in data["rows"]} == {
+        ("demo", 0): 17, ("demo", 1): 34, ("other", 6): 10, (None, 0): 10}
+    session.write_text('{"usage":\n')
+    data = read(root, root, now, claude)
+    assert data["partial"] and data["tokens_4h"] == 18
+print("Combined projects and four-hour Codex usage OK")

@@ -112,7 +112,7 @@ pub(crate) fn resolved_token_spans(
     custom_style: Style,
     palette: &Palette,
     max_width: usize,
-    context_used: Option<u8>,
+    (compactions, context_used): (u64, Option<u8>),
 ) -> Vec<Span<'static>> {
     let mut fixed_widths = resolved
         .iter()
@@ -153,6 +153,25 @@ pub(crate) fn resolved_token_spans(
         fixed_widths[index] = label.len();
         Some((index, label))
     });
+    // Reserve terminal columns, not UTF-8 bytes, for the multiplication sign.
+    let mut counter = None;
+    if compactions > 0 {
+        let target = resolved
+            .iter()
+            .position(|t| matches!(t.kind, ResolvedTokenKind::Agent(_)))
+            .or_else(|| {
+                resolved
+                    .iter()
+                    .position(|t| matches!(t.kind, ResolvedTokenKind::Tab(_)))
+            });
+        if let Some(index) = target {
+            let width = 3 + compactions.ilog10() as usize;
+            if max_width >= fixed_widths.iter().sum::<usize>() + width + resolved.len() * 2 - 1 {
+                fixed_widths[index] += width;
+                counter = Some(index);
+            }
+        }
+    }
     let minimum_width = |active: &[bool]| {
         let indices = active
             .iter()
@@ -261,6 +280,12 @@ pub(crate) fn resolved_token_spans(
                     if let Some((_, label)) = suffix.take() {
                         spans.push(Span::styled(label, Style::default().fg(palette.overlay0)));
                     }
+                }
+                if counter == Some(index) {
+                    spans.push(Span::styled(
+                        format!(" ×{compactions}"),
+                        Style::default().fg(palette.red),
+                    ));
                 }
             }
             ResolvedTokenKind::GitStatus { ahead, behind } => {

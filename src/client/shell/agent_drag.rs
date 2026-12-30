@@ -5,18 +5,39 @@ use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 type Target = (ClientEndpointId, String);
 
 // New agents follow manually ordered active agents, before any parked ones.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy)]
 pub(super) struct AgentRank {
-    parked: bool,
+    pub(super) parked: bool,
+    pub(super) activity: super::agent_activity::Activity,
     position: usize,
+    returned: Option<std::time::Instant>,
 }
 
 impl Default for AgentRank {
     fn default() -> Self {
         Self {
             parked: false,
+            activity: Default::default(),
             position: usize::MAX,
+            returned: None,
         }
+    }
+}
+
+impl AgentRank {
+    pub(super) fn key(&self) -> (bool, usize, Option<std::time::Instant>) {
+        (self.parked, self.position, self.returned)
+    }
+
+    // Only crossing the divider changes order. Repeated input leaves the row in place.
+    pub(super) fn activate(&mut self, now: std::time::Instant) -> bool {
+        if !self.parked {
+            return false;
+        }
+        self.parked = false;
+        self.position = usize::MAX;
+        self.returned = Some(now);
+        true
     }
 }
 
@@ -57,7 +78,14 @@ impl ClientShellState {
             .or_default();
         for (parked, ids) in [(false, order.active), (true, order.parked)] {
             for (position, id) in ids.into_iter().enumerate() {
-                ranks.insert(id, AgentRank { parked, position });
+                ranks.insert(
+                    id,
+                    AgentRank {
+                        parked,
+                        position,
+                        ..Default::default()
+                    },
+                );
             }
         }
     }
@@ -259,6 +287,7 @@ impl ClientShellState {
             if moved {
                 rank.parked = parked;
             }
+            rank.returned = None;
             rank.position = position;
         }
     }

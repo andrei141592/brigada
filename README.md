@@ -1,3 +1,7 @@
+> **Brigada for Linux** · [Setup and recovery](scripts/brigada/README.md) · [Brigada changes](BRIGADA.md) · [Agent instructions](.agents/skills/brigada/SKILL.md)
+>
+> Use the Brigada launcher from this repository. The installation instructions below install upstream Herdr.
+
 # herdr
 
 

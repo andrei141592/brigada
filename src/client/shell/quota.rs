@@ -149,6 +149,8 @@ fn daily(
 struct Entry {
     name: String,
     used: u8,
+    session: Option<(u8, String)>,
+    session_only: bool,
     monthly: bool,
     estimated: bool,
     reset: Option<String>,
@@ -163,6 +165,7 @@ struct Entry {
 fn entry(
     data: &Value,
     name: String,
+    claude: bool,
     account: bool,
     now: i64,
     local: time::PrimitiveDateTime,
@@ -177,7 +180,8 @@ fn entry(
         / 1000;
     let stale = data[if account { "stale" } else { "limitsStale" }] == true
         || !(-60..=2100).contains(&(now - fetched));
-    let (monthly, estimated, fraction, limit) = data["limits"]
+    let mut session = None;
+    let general = data["limits"]
         .as_array()?
         .iter()
         .take(32)
@@ -190,37 +194,47 @@ fn entry(
                 label => label,
             }
             .trim();
+            let left = limit["resetsAt"]
+                .as_str()
+                .and_then(|s| OffsetDateTime::parse(s, &Rfc3339).ok())
+                .map(|t| t.unix_timestamp() - now);
             let monthly = match label {
                 "Weekly (7-day)" | "Weekly" | "Weekly limit" | "Weekly credits" => false,
                 "Monthly" | "Monthly allowance" | "Monthly allowance (est.)" | "Monthly total" => {
                     true
                 }
+                "Session (5-hour)" | "Session" if claude => {
+                    if matches!(left, Some(1..=18060)) {
+                        session.get_or_insert((fraction, left));
+                    }
+                    return None;
+                }
                 _ => return None,
             };
-            Some((monthly, label.ends_with("(est.)"), fraction, limit))
+            Some((monthly, label.ends_with("(est.)"), fraction, left))
         })
-        .min_by_key(|v| v.0)?;
-    let left = limit["resetsAt"]
-        .as_str()
-        .and_then(|s| OffsetDateTime::parse(s, &Rfc3339).ok())
-        .map(|t| t.unix_timestamp() - now);
-    let maximum = if monthly { 32 * 86400 } else { WEEK };
-    if left.map_or(fetched == 0 || now - fetched > WEEK, |s| {
-        s <= 0 || s > maximum + 60
-    }) {
-        return None;
-    }
+        .min_by_key(|v| v.0)
+        .filter(|&(monthly, _, _, left)| {
+            let maximum = if monthly { 32 * 86400 } else { WEEK };
+            left.map_or(fetched != 0 && now - fetched <= WEEK, |s| {
+                s > 0 && s <= maximum + 60
+            })
+        });
+    let session_only = general.is_none();
+    let (monthly, estimated, fraction, left) =
+        general.or_else(|| session.take().map(|(f, left)| (false, false, f, left)))?;
+    let weekly = !monthly && !session_only;
     // Aim to finish the current allowance before the first usable deadline.
     // The start of the weekly window stays fixed even if the credit expires first.
     let credits = &data["resetCredits"];
     let credit_left = credits["available"]
         .as_u64()
-        .filter(|&n| n > 0 && !monthly && !stale)
+        .filter(|&n| n > 0 && weekly && !stale)
         .and_then(|_| credits["nextExpiresAt"].as_str())
         .and_then(|s| OffsetDateTime::parse(s, &Rfc3339).ok())
         .map(|t| t.unix_timestamp() - now)
         .filter(|&s| s > 0 && left.is_some_and(|end| s < end));
-    let pace = left.filter(|_| !monthly && !stale).map(|s| {
+    let pace = left.filter(|_| weekly && !stale).map(|s| {
         let target = (WEEK - s.min(WEEK)) as f64 / WEEK as f64;
         ((fraction - target) * 100.0 + 0.5).floor() as i32
     });
@@ -236,20 +250,23 @@ fn entry(
         let mins = (s + 59) / 60;
         format!("{}h {}m", mins / 60, mins % 60)
     });
-    let reset = left.map(|s| {
+    let countdown = |s: i64| {
         let mins = (s + 59) / 60;
         if mins >= 1440 {
             format!("{}d {}h", mins / 1440, mins / 60 % 24)
         } else {
             format!("{}h {}m", mins / 60, mins % 60)
         }
-    });
+    };
     Some(Entry {
+        session_only,
+        session: session
+            .and_then(|(used, seconds)| Some(((used * 100.).round() as u8, countdown(seconds?)))),
         name,
         used: (fraction * 100.0).round() as u8,
         monthly,
         estimated,
-        reset,
+        reset: left.map(countdown),
         credit,
         pace,
         daily,
@@ -261,7 +278,7 @@ fn entry(
 
 fn subscriptions(data: &Value, name: &str, now: i64, local: time::PrimitiveDateTime) -> Vec<Entry> {
     let Some(accounts) = data["accounts"].as_array().filter(|a| !a.is_empty()) else {
-        return entry(data, name.to_owned(), false, now, local)
+        return entry(data, name.to_owned(), name == "Claude", false, now, local)
             .into_iter()
             .collect();
     };
@@ -280,7 +297,7 @@ fn subscriptions(data: &Value, name: &str, now: i64, local: time::PrimitiveDateT
         }
         let active = a["active"] == true;
         let label = format!("{name} #{}{}", i + 1, if active { " *" } else { "" });
-        if let Some(row) = entry(a, label, true, now, local) {
+        if let Some(row) = entry(a, label, name == "Claude", true, now, local) {
             rows.push((!active, row))
         }
     }
@@ -578,32 +595,40 @@ impl Quota {
         let capacity = usize::from(area.height.saturating_sub(2)) / row_height;
         for row in self.rows.iter().take(capacity.max(1)) {
             line(&row.name, normal.add_modifier(Modifier::BOLD));
-            let color = if row.stale {
-                p.overlay0
-            } else if row.used >= 90 {
-                p.red
-            } else {
-                p.accent
-            };
-            let prefix = if row.stale || row.estimated { "~" } else { "" };
-            let period = if row.monthly { "monthly" } else { "weekly" };
-            line(&format!("{prefix}{}% {period} used", row.used), normal);
             let width = usize::from(area.width.saturating_sub(2));
-            let fill = (width * usize::from(row.used) + 50) / 100;
-            line(
-                &format!("{}{}", "█".repeat(fill), "░".repeat(width - fill)),
-                Style::default().fg(color),
-            );
-            if self.rows.len() == 1 && area.height >= 11 {
-                line(&format!("{prefix}{}% left", 100 - row.used), dim);
-            }
-            if let Some(reset) = &row.reset {
-                let label = if row.monthly {
-                    "Monthly reset"
-                } else {
-                    "Weekly reset"
+            let mut meter =
+                |used: u8, period: &str, label: &str, reset: Option<&str>, estimated: bool| {
+                    let color = if row.stale {
+                        p.overlay0
+                    } else if used >= 90 {
+                        p.red
+                    } else {
+                        p.accent
+                    };
+                    let prefix = if row.stale || estimated { "~" } else { "" };
+                    line(&format!("{prefix}{used}% {period} used"), normal);
+                    let fill = (width * usize::from(used) + 50) / 100;
+                    line(
+                        &format!("{}{}", "█".repeat(fill), "░".repeat(width - fill)),
+                        Style::default().fg(color),
+                    );
+                    if self.rows.len() == 1 && area.height >= 11 && row.session.is_none() {
+                        line(&format!("{prefix}{}% left", 100 - used), dim);
+                    }
+                    if let Some(reset) = reset {
+                        line(&format!("{label:<13}{reset:>8}"), normal)
+                    }
                 };
-                line(&format!("{label:<13}{reset:>8}"), normal)
+            let (period, label) = if row.session_only {
+                ("session", "Session reset")
+            } else if row.monthly {
+                ("monthly", "Monthly reset")
+            } else {
+                ("weekly", "Weekly reset")
+            };
+            meter(row.used, period, label, row.reset.as_deref(), row.estimated);
+            if let Some((used, reset)) = &row.session {
+                meter(*used, "session", "Session reset", Some(reset), false);
             }
             if row.stale {
                 line("Stale data", dim)
@@ -678,7 +703,21 @@ impl Quota {
                 y += 1;
             }
         }
-        let histories = self.rows.iter().filter(|row| !row.history.is_empty());
+        let words = self
+            .projects
+            .as_ref()
+            .filter(|projects| projects.showing_words());
+        if let Some(projects) = words {
+            y += projects.render_words(
+                buffer,
+                Rect::new(area.x + 1, y, width, bottom.saturating_sub(y)),
+                p,
+            );
+        }
+        let histories = self
+            .rows
+            .iter()
+            .filter(|row| words.is_none() && !row.history.is_empty());
         let mut remaining = histories.clone().count();
         let mut full_height = histories
             .clone()
@@ -827,6 +866,25 @@ mod tests {
         assert!(daily(0.5, WEEK - 86400, 3600, local, &days[..1])
             .target
             .is_none());
+    }
+
+    #[test]
+    fn claude_windows_expire_independently() {
+        let data = json!({"limitsFetchedAt": 86400000, "limits":[
+            {"label":"Session (5-hour)","percent":0.92,"resetsAt":"1970-01-02T03:00:00Z"},
+            {"label":"Weekly (7-day)","percent":0.27,"resetsAt":"1970-01-05T12:00:00Z"}
+        ]});
+        let rows = subscriptions(&data, "Claude", 86400);
+        assert_eq!(rows[0].used, 27);
+        assert_eq!(rows[0].session, Some((92, "3h 0m".into())));
+        assert_eq!(subscriptions(&data, "Claude", 97200)[0].session, None);
+        assert_eq!(subscriptions(&data, "Codex", 86400)[0].session, None);
+        let mut only = data;
+        only["limits"][1]["resetsAt"] = json!("1970-01-02T00:00:00Z");
+        let row = &subscriptions(&only, "Claude", 86400)[0];
+        assert!(row.session_only);
+        assert_eq!(row.used, 92);
+        assert_eq!(row.pace, None);
     }
 
     #[test]

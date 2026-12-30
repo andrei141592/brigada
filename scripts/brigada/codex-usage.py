@@ -1,4 +1,4 @@
-"""Read-only Codex totals by project and over the last four hours, in one pass.
+"""Read-only Codex and Claude project totals and four-hour Codex activity, in one pass.
 
 Adapted from andrei.quota/projects.py. Keep the token and fork rules aligned.
 MIT License
@@ -133,7 +133,54 @@ def scan(lines, root, today, totals, seen, days, now, activity):
     return partial
 
 
-def read(codex, root, now):
+def add_claude(directory, root, today, midnight, days, totals):
+    # One response can span several content blocks or appear in copied sessions.
+    responses = {}
+    partial = False
+    for path in directory.rglob("*.jsonl"):
+        try:
+            if path.is_symlink() or not path.is_file() or path.stat().st_mtime < midnight:
+                continue
+            with path.open("rb") as stream:
+                for line in stream:
+                    if not line.endswith(b"\n") or b'"usage"' not in line:
+                        continue
+                    try:
+                        event = json.loads(line)
+                        if event.get("type") != "assistant":
+                            continue
+                        message = event["message"]
+                        if message.get("model") == "<synthetic>":
+                            continue
+                        usage = message.get("usage")
+                        if not isinstance(usage, dict):
+                            continue
+                        # Claude reports both cache categories separately from input.
+                        tokens = sum(v for k in ("input_tokens", "output_tokens",
+                                                 "cache_creation_input_tokens", "cache_read_input_tokens")
+                                     if type(v := usage.get(k)) is int and v > 0)
+                        if not tokens:
+                            continue
+                        stamp = datetime.fromisoformat(event["timestamp"].replace("Z", "+00:00"))
+                        age = (today - stamp.astimezone().date()).days
+                        if not 0 <= age < days:
+                            continue
+                        key = message.get("id") or event.get("requestId") or event.get("uuid")
+                        if not isinstance(key, str) or not key:
+                            partial = True
+                            continue
+                        if key not in responses or tokens > responses[key][0]:
+                            responses[key] = (tokens, project(event.get("cwd"), root), age)
+                    except (ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError, OSError):
+                        partial = True
+        except OSError:
+            partial = True
+    for tokens, name, age in responses.values():
+        totals[name, age] += tokens
+    return partial
+
+
+def read(codex, root, now, claude=None):
     today = datetime.fromtimestamp(now).date()
     days = 7
     activity = Counter()
@@ -162,13 +209,17 @@ def read(codex, root, now):
                     partial |= scan(stream, root, today, totals, seen, days, now, activity)
             except (OSError, EOFError, ZSTD_ERROR, ValueError):
                 partial = True
+    tokens_4h = activity["last_4h"] if activity["older"] and not partial else None
+    if claude is not None:
+        partial |= add_claude(claude / "projects", root, today, midnight, days, totals)
     rows = [{"name": name, "age": age, "tokens": tokens}
             for (name, age), tokens in totals.items()]
     return {"rows": rows, "partial": partial,
-            "tokens_4h": activity["last_4h"] if activity["older"] and not partial else None}
+            "tokens_4h": tokens_4h}
 
 
 if __name__ == "__main__":
     home = Path.home()
     print(json.dumps(read(Path(os.getenv("CODEX_HOME") or home / ".codex"),
-                          Path(os.getenv("BRIGADA_PROJECTS_DIR") or home / "Projects"), time.time())))
+                          Path(os.getenv("BRIGADA_PROJECTS_DIR") or home / "Projects"), time.time(),
+                          Path(os.getenv("CLAUDE_CONFIG_DIR") or home / ".claude"))))

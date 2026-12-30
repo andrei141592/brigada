@@ -1,11 +1,13 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 mod actions;
+mod agent_activity;
 mod agent_drag;
 mod agent_sidebar;
 mod agent_stop;
 mod aggregate_navigation;
 mod machine_diagnostics;
+mod project_icons;
 mod workspace_navigation;
 use workspace_navigation::{PendingWorkspaceHighlight, WorkspaceNavigationTarget};
 mod codex;

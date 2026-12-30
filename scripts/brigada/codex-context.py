@@ -1,4 +1,5 @@
 """Track context usage, compactions and pending questions in open CLI rollouts, never by project."""
+from datetime import datetime
 import json
 import os
 import re
@@ -31,16 +32,24 @@ def context_used(record, previous):
         return previous
 
 
+def message_time(event, previous):
+    stamp = datetime.fromisoformat(event["timestamp"].replace("Z", "+00:00"))
+    return max(previous, int(stamp.timestamp() * 1000))
+
+
 def count(stream, previous):
-    offset, total, pending, used = previous
+    offset, total, pending, used, latest = previous
     if offset > os.fstat(stream.fileno()).st_size:
-        offset, total, pending, used = 0, 0, False, None
+        offset, total, pending, used, latest = 0, 0, False, None, 0
     stream.seek(offset)
     while True:
         prefix = stream.readline(512)
         if not prefix:
-            return offset, total, pending, used
+            return offset, total, pending, used, latest
         sample = TOKEN_COUNT.match(prefix)
+        delivery = b'"type":"event_msg"' in prefix and any(marker in prefix for marker in (
+            b'"item":{"type":"UserMessage"', b'"item":{"type":"AgentMessage"',
+            b'"payload":{"type":"user_message"', b'"payload":{"type":"agent_message"'))
         record = prefix
         part = prefix
         while not part.endswith(b"\n"):
@@ -48,7 +57,15 @@ def count(stream, previous):
             if sample and len(record) < 65536:
                 record += part
             if not part:
-                return offset, total, pending, used  # Writer has not finished this record yet.
+                return offset, total, pending, used, latest  # Writer has not finished this record yet.
+        if delivery:
+            # Only inspect the fixed envelope, even for very large prompts.
+            stamp = re.match(rb'^\{"timestamp":"([^"]+)"', prefix)
+            if stamp:
+                try:
+                    latest = message_time({"timestamp": stamp[1].decode()}, latest)
+                except (ValueError, OverflowError, OSError):
+                    pass
         if COMPACTED.match(prefix):
             total += 1
             used = None
@@ -81,29 +98,62 @@ def claude_log(pid, env, home):
             or not re.fullmatch(r"[a-fA-F0-9-]{36}", session)):
         return None
     project = re.sub(r"[^a-zA-Z0-9]", "-", registration["cwd"])
-    return config / "projects" / project / (session + ".jsonl")
+    return config / "projects" / project / (session + ".jsonl"), registration.get("startedAt", 0)
+
+
+def claude_percent(home, session, started):
+    try:
+        with (home / ".cache/brigada/claude-context" / session).open("rb") as stream:
+            if os.fstat(stream.fileno()).st_mtime_ns // 1_000_000 < started:
+                return None  # Previous process resuming the same conversation.
+            value = int(stream.read(4))
+            return value if 0 <= value <= 100 else None
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def claude_message(event):
+    if event.get("type") not in ("assistant", "user") or any(
+            event.get(k) for k in ("isMeta", "isSidechain", "isCompactSummary")):
+        return False
+    message = event.get("message", {})
+    if message.get("model") == "<synthetic>":
+        return False
+    content = message.get("content")
+    if isinstance(content, str):
+        return bool(content.strip())
+    return isinstance(content, list) and any(
+        isinstance(block, dict) and (block.get("type") == "text" and block.get("text")
+                                    or event["type"] == "user" and block.get("type") == "image")
+        for block in content)
 
 
 def count_claude(stream, previous):
-    offset, total, _, _ = previous
+    offset, total, _, _, latest = previous
     if offset > os.fstat(stream.fileno()).st_size:
-        offset, total = 0, 0
+        offset, total, latest = 0, 0, 0
     stream.seek(offset)
     while True:
         line = stream.readline(65536)
         if not line:
-            return offset, total, False, None
+            return offset, total, False, None, latest
+        candidate = any(marker in line for marker in (
+            b'"compact_boundary"', b'"type":"assistant"', b'"type":"user"'))
         part = line
         while not part.endswith(b"\n"):
             part = stream.readline(65536)
             if not part:
-                return offset, total, False, None
-        if b'"compact_boundary"' in line:
+                return offset, total, False, None, latest
+            if candidate and len(line) < 16 * 1024 * 1024:
+                line += part
+        if candidate:
             try:
                 event = json.loads(line)
                 if event.get("type") == "system" and event.get("subtype") == "compact_boundary":
                     total += 1
-            except (ValueError, AttributeError, RecursionError):
+                elif claude_message(event):
+                    latest = message_time(event, latest)
+            except (ValueError, AttributeError, RecursionError, KeyError, TypeError, OverflowError, OSError):
                 pass
         offset = stream.tell()
 
@@ -132,9 +182,12 @@ def sample(proc, socket, cache, home=None):
                 continue
             claude = command == b"claude\n"
             if claude:
-                log = claude_log(pid, env, home or Path.home())
-                if log is None:
+                home = home or Path.home()
+                registration = claude_log(pid, env, home)
+                if registration is None:
                     continue
+                log, started = registration
+                used = claude_percent(home, log.stem, started)
                 files = (log,)
             else:
                 files = (fd for fd in (pid / "fd").iterdir() if is_rollout(fd))
@@ -148,12 +201,20 @@ def sample(proc, socket, cache, home=None):
                             if b'"type":"session_meta"' not in header or b'"source":"cli"' not in header:
                                 continue
                         read_count = count_claude if claude else count
-                        active[key] = read_count(stream, cache.get(key, (0, 0, False, 0 if not claude else None)))
-                        if pane in counts and counts[pane] != key:
-                            ambiguous.add(pane)
-                        counts[pane] = key
+                        active[key] = read_count(stream, cache.get(key, (0, 0, False, 0 if not claude else None, 0)))
+                except FileNotFoundError:
+                    if not claude or used is None:
+                        continue
+                    # A new Claude conversation may not have a transcript yet.
+                    key = ("claude", log.stem)
+                    active[key] = (0, 0, False, None, 0)
                 except OSError:
                     continue
+                if claude:
+                    active[key] = (*active[key][:3], used, active[key][4])
+                if pane in counts and counts[pane] != key:
+                    ambiguous.add(pane)
+                counts[pane] = key
         except (OSError, ValueError, KeyError, TypeError, IndexError):
             continue
     cache.clear()

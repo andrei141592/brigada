@@ -1,41 +1,35 @@
 # herdr
 
-Terminal based agent runtime for coding agents.
+Terminal runtime for coding agents. The root README covers upstream Herdr.
 
 ## Brigada Linux fork
-
-Read [.agents/skills/brigada/SKILL.md](.agents/skills/brigada/SKILL.md) and
-[scripts/brigada/README.md](scripts/brigada/README.md) for fork setup,
-configuration and recovery. Start with `scripts/brigada/manage.py doctor --build`.
-The upstream README describes Herdr. Use the Brigada launcher for this fork.
+For Brigada on Linux, read [.agents/skills/brigada/SKILL.md](.agents/skills/brigada/SKILL.md)
+and [scripts/brigada/README.md](scripts/brigada/README.md) for setup, configuration
+and recovery. Start with `scripts/brigada/manage.py doctor --build`.
+Use the Brigada launcher.
 
 ## Brigada on Nexus (local fork only)
 
-Preserve the live Brigada session, including the agent editing this repository.
-Never stop, replace or restart its server, run a live handoff, or close agent
-panes to apply a change without Andrei's explicit permission for that operation.
-Permission to refresh the UI covers only detaching and reattaching the client.
-When agent state is unknown, assume work is in progress. Never bypass the
-launcher with a direct binary, API request, signal or another session command.
-Disposable test sessions created by the agent in isolated XDG directories are
-separate and must be cleaned up.
+Preserve the live session, including agents editing this repository.
+Assume agents with unknown state are busy. Each server stop, replacement, restart,
+live handoff or agent pane closure requires Andrei's explicit permission
+for that operation. UI refresh permission covers only client detach and
+reattach. Never bypass the launcher via binary, API, signal or another
+session command. Your disposable sessions in isolated XDG directories are
+separate. Always clean them up.
 
-For UI changes check `brigada reload-ui --status`, then use
-`brigada reload-ui --build` after testing. If unavailable or incompatible,
-leave the live server and agents alone and explain the blocker. Verify the
-server and active pane/terminal IDs are unchanged. See
-[scripts/brigada/README.md](scripts/brigada/README.md) for the launcher and
-isolated test. This rule also applies to agents running inside Brigada.
+For UI changes check `brigada reload-ui --status`, test, then run
+`brigada reload-ui --build`. If unavailable or incompatible, leave the
+server and agents untouched and report why. Verify unchanged server and
+active pane/terminal IDs. This applies inside Brigada too.
 
-For local work on Nexus, run `scripts/brigada/dev.py RECIPE [ARGS...]`
-instead of launching concurrent builds. It calls the original just recipe
-with bounded parallelism. `scripts/brigada/dev.py ui-check` runs the client
-tests, architecture checks, render scaling benchmark, optimized build and
-isolated UI test in sequence. Keep all other applicable checks, including
-`scripts/brigada/dev.py check` before committing and the original release
-checks for release work. Never substitute ui-check for check. After a
-successful UI validation use the launcher as above. Prefer existing theme
-and sidebar settings for configuration-only changes. See scripts/brigada/README.md.
+Use `scripts/brigada/dev.py RECIPE [ARGS...]` for serialized just recipes
+with bounded parallelism. `ui-check` runs client tests, architecture checks,
+render scaling benchmarks, optimized build and isolated UI tests in order.
+Keep all other applicable checks, including `scripts/brigada/dev.py check`
+before commits and upstream release checks for releases. Never substitute
+`ui-check` for `check`. Prefer existing theme and sidebar settings for
+configuration-only changes.
 
 ## Scope and Audience
 

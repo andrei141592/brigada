@@ -47,6 +47,7 @@ rustPlatform.buildRustPackage {
         ../scripts/brigada/codex-usage.py
         ../scripts/brigada/music.py
         ../scripts/brigada/player.py
+        ../scripts/brigada/prompt-words.py
         ../scripts/brigada/vox-mic.py
         ../scripts/brigada/ytmd.py
         ../src

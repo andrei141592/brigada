@@ -17,7 +17,19 @@ if [[ $skip != 1 && -t 0 ]]; then
             "~/"*) folder=$HOME/${project:2} ;;
             *) folder=$root/$project ;;
         esac
-        cd -- "$folder" && break
+        [[ -d $folder && -x $folder ]] || { echo 'Director indisponibil.' >&2; continue; }
+        while IFS= read -er -p 'Agent [1 Codex / 2 Claude Code / 3 Terminal / 0 Înapoi] (1): ' choice; do
+            case "${choice,,}" in
+                ''|1|codex) agent=codex ;;
+                2|claude) agent=claude ;;
+                3|terminal) agent=terminal ;;
+                0) break ;;
+                *) continue ;;
+            esac
+            cd -- "$folder" || break
+            if [[ $agent == terminal ]]; then break 2; fi
+            exec /bin/bash --rcfile "$HOME/.local/lib/brigada/$agent.bash" -i
+        done
     done
 fi
 exec /bin/bash -i

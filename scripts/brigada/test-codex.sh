@@ -74,7 +74,7 @@ class Handler(BaseHTTPRequestHandler):
                 time.sleep(40)
                 return
             event("message_start", message=dict(id=rid, type="message", role="assistant", content=[],
-                  model="claude-opus-4-6", usage=dict(input_tokens=10, output_tokens=0)))
+                  model="claude-opus-4-6", usage=dict(input_tokens=50000, output_tokens=0)))
             event("content_block_start", index=0, content_block=dict(type="text",text=""))
             event("content_block_delta", index=0, delta=dict(type="text_delta",text="Test ready."))
             event("content_block_stop", index=0)
@@ -109,10 +109,16 @@ PY
 mock=$!
 for i in {1..50}; do test ! -s "$root/port" || break; sleep .1; done
 test -s "$root/port"
-if [[ $2 == stop-claude || $2 == from-claude ]]; then
+if [[ $2 == stop-claude || $2 == from-claude || $2 == cut-line-claude ]]; then
     export ANTHROPIC_BASE_URL="http://127.0.0.1:$(cat "$root/port")" ANTHROPIC_AUTH_TOKEN=fixture
     export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
     printf '{"hasCompletedOnboarding":true,"projects":{"%s":{"hasTrustDialogAccepted":true}}}' "$root" >"$HOME/.claude.json"
+fi
+if [[ $2 == stop-claude ]]; then
+    mkdir -p "$HOME/.claude"
+    cp scripts/brigada/claude-context.py "$lib/"
+    jq -n --arg cmd "python3 -ISB $lib/claude-context.py | jq -r '.context_window.used_percentage'" \
+        '{statusLine:{type:"command",command:$cmd}}' >"$HOME/.claude/settings.json"
 fi
 export WAYLAND_DISPLAY=wayland-1
 for i in {1..50}; do test ! -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" || break; sleep .1; done
@@ -151,11 +157,20 @@ outer send-keys Enter
 sleep .2
 outer send-keys Escape
 sleep .3
+if [[ $2 == cut-line || $2 == cut-line-claude ]]; then
+    outer send-keys -l 'bash-left bash-right'
+    sleep .3
+    outer capture-pane -p | grep -F 'bash-left bash-right'
+    outer send-keys Left Left Left F2
+    sleep .3
+    if outer capture-pane -p | grep -Eq 'bash-left|bash-right'; then exit 1; fi
+    echo 'Bash: F2 cleared both sides of the cursor'
+fi
 if [[ $2 == legacy ]]; then
     # Simulate the original TERM_PROGRAM of a process started before the fix.
     echo codex > "$root/start"
 else
-    if [[ $2 == stop-claude || $2 == from-claude ]]; then
+    if [[ $2 == stop-claude || $2 == from-claude || $2 == cut-line-claude ]]; then
         cp scripts/brigada/claude.bash "$root/start"
     else
         cp scripts/brigada/codex.bash "$root/start"
@@ -174,7 +189,24 @@ wait_for(){
     echo "Missing $1" >&2
     exit 1
 }
-if [[ $2 == stop-claude || $2 == from-claude ]]; then wait_for 'Claude Code'; else wait_for 'Context 0% used'; fi
+if [[ $2 == stop-claude || $2 == from-claude || $2 == cut-line-claude ]]; then wait_for 'Claude Code'; else wait_for 'Context 0% used'; fi
+if [[ $2 == cut-line || $2 == cut-line-claude ]]; then
+    outer send-keys -l 'left-side right-side'
+    wait_for 'left-side right-side'
+    outer send-keys Left Left Left Left Left F2
+    if [[ $2 == cut-line ]]; then
+        wait_for '› Ask Codex'
+        undo=C-z
+    else
+        wait_for 'ctrl+y to paste deleted text'
+        undo=C-y
+    fi
+    if outer capture-pane -p | grep -Eq 'left-side|right-side|Working|Warnings ·'; then exit 1; fi
+    outer send-keys "$undo"
+    wait_for 'left-side right-side'
+    echo "$2: F2 cleared both sides of the cursor and $undo restored the line"
+    exit 0
+fi
 if [[ $2 == cursor ]]; then
     # Compare visible caret and prompt in one tmux command queue, counting from zero.
     check_prompt_cursor(){
@@ -235,6 +267,16 @@ for y,line in enumerate(sys.stdin,1):
     outer send-keys Enter
     wait_for 'Test ready.'
     test "$(app pane get "$id" | jq -r '.result.pane.terminal_id')" = "$(jq -r '.result.panes[0].terminal_id' "$root/list")"
+    if [[ $2 == stop-claude ]]; then
+        for i in {1..100}; do
+            percent=$(cat "$HOME"/.cache/brigada/claude-context/* 2>/dev/null || :)
+            if [[ $percent =~ ^[1-9][0-9]?$ ]] && outer capture-pane -p | cut -c1-24 | grep -q "$percent%"; then break; fi
+            sleep .1
+        done
+        echo "Claude status percentage: $percent"
+        [[ $percent =~ ^[1-9][0-9]?$ ]]
+        outer capture-pane -p | cut -c1-24 | grep -F "$percent%"
+    fi
     echo 'Stop interrupted the turn and the same terminal answered again'
     exit 0
 fi
@@ -396,4 +438,5 @@ if [[ $2 == legacy ]]; then
 fi
 test "$(grep -ho '"type":"compacted"' "$root"/.codex/sessions/*/*/*/*.jsonl | wc -l)" = 1
 red_tab
+outer capture-pane -p | cut -d '│' -f1 | grep -Ei 'codex +×1' >/dev/null
 echo 'One compaction recorded and displayed with a red tab name'

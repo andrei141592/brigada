@@ -11,6 +11,7 @@ use ratatui::{
 use super::*;
 
 pub(super) struct AgentRow {
+    project_icon: Option<char>,
     pub(super) pane_id: String,
     pub(super) status: crate::api::schema::AgentStatus,
     pub(super) focused: bool,
@@ -28,7 +29,7 @@ pub(super) fn ordered_agent_pane_ids(
         let Some(ranks) = config.grouped_ranks.get(&ClientEndpointId::Local) else {
             return ids;
         };
-        ids.sort_by_key(|id| ranks.get(id).copied().unwrap_or_default());
+        ids.sort_by_key(|id| ranks.get(id).copied().unwrap_or_default().key());
     }
     ids
 }
@@ -299,7 +300,7 @@ pub(super) fn agent_rows(
 ) -> Vec<AgentRow> {
     let mut rows = ordered_agent_pane_ids(snapshot, config)
         .into_iter()
-        .filter_map(|pane_id| agent_row(snapshot, &pane_id, config, machine))
+        .filter_map(|pane_id| agent_row(snapshot, &pane_id, config, machine, true))
         .collect::<Vec<_>>();
     number_duplicate_tabs(&mut rows);
     rows
@@ -364,6 +365,7 @@ pub(super) fn agent_row(
     pane_id: &str,
     config: &ClientShellConfig,
     machine: Option<&str>,
+    local: bool,
 ) -> Option<AgentRow> {
     let agent = snapshot
         .agents
@@ -436,7 +438,16 @@ pub(super) fn agent_row(
         },
         state_text,
     );
+    let project_icon = config
+        .project_icons
+        .as_ref()
+        .filter(|_| local)
+        .and_then(|icons| {
+            let pane = pane?;
+            icons.lookup(pane.cwd.as_deref().or(pane.foreground_cwd.as_deref())?)
+        });
     Some(AgentRow {
+        project_icon,
         pane_id: agent.pane_id.clone(),
         status: agent.agent_status,
         focused: agent.focused,
@@ -456,7 +467,7 @@ pub(super) fn render_agent_row(
     rect: Rect,
     row: &AgentRow,
     config: &ClientShellConfig,
-    (compacted, used): (bool, Option<u8>),
+    (count, used): (u64, Option<u8>),
     reserve_close: bool,
 ) {
     let palette = &config.palette;
@@ -489,7 +500,30 @@ pub(super) fn render_agent_row(
         row.rows.clone()
     };
     use crate::ui::ResolvedTokenKind::{Agent, Tab};
+    let compacted = count > 0;
+    let visible = &rows[..rows.len().min(usize::from(rect.height))];
+    // Prefer the agent line. A tab-only layout still gets one counter.
+    let count_row = if compacted {
+        visible
+            .iter()
+            .position(|line| line.iter().any(|t| matches!(t.kind, Agent(_))))
+            .or_else(|| {
+                visible
+                    .iter()
+                    .position(|line| line.iter().any(|t| matches!(t.kind, Tab(_))))
+            })
+    } else {
+        None
+    };
     let has_tab = compacted && rows.iter().flatten().any(|t| matches!(t.kind, Tab(_)));
+    // Leave room for the label, the complete context percentage and the close button.
+    let project_icon = row.project_icon.filter(|_| {
+        matches!(
+            rows[0].first().map(|t| &t.kind),
+            Some(crate::ui::ResolvedTokenKind::StateIcon)
+        ) && rect.width.saturating_sub(if reserve_close { 3 } else { 0 }) >= 13
+    });
+    let extra = if project_icon.is_some() { 2 } else { 0 };
     for (index, tokens) in rows.iter().take(rect.height as usize).enumerate() {
         let mut line = Rect::new(rect.x, rect.y + index as u16, rect.width, 1);
         if index == 0 && reserve_close && !agent_close_button(rect).is_empty() {
@@ -497,7 +531,8 @@ pub(super) fn render_agent_row(
             line.width -= 3;
             buffer.set_style(Rect::new(line.right(), line.y, 3, 1), row_style);
         }
-        let indent = if index == 0 { 1 } else { 3 };
+        let indent = if index == 0 { 1 } else { 3 + extra };
+        let reserved = if index == 0 { 1 + extra } else { indent };
         let mut spans = vec![ratatui::text::Span::raw(" ".repeat(indent))];
         spans.extend(crate::ui::resolved_token_spans(
             tokens,
@@ -513,9 +548,20 @@ pub(super) fn render_agent_row(
             },
             secondary,
             palette,
-            line.width.saturating_sub(indent as u16) as usize,
-            used,
+            line.width.saturating_sub(reserved as u16) as usize,
+            (if count_row == Some(index) { count } else { 0 }, used),
         ));
+        let mut encoded = [0; 4];
+        if let (0, Some(glyph)) = (index, project_icon) {
+            spans.insert(2, ratatui::text::Span::raw(" "));
+            spans.insert(
+                3,
+                ratatui::text::Span::styled(
+                    &*glyph.encode_utf8(&mut encoded),
+                    Style::default().fg(palette.blue),
+                ),
+            );
+        }
         Paragraph::new(Line::from(spans))
             .style(row_style)
             .render(line, buffer);
@@ -623,6 +669,7 @@ fn compacted_name_keeps_status_focus_and_agent_type() {
     };
     let area = Rect::new(0, 0, 24, 2);
     let mut row = AgentRow {
+        project_icon: None,
         pane_id: "local".into(),
         focused: false,
         status: crate::api::schema::AgentStatus::Done,
@@ -634,9 +681,9 @@ fn compacted_name_keeps_status_focus_and_agent_type() {
     for focused in [false, true] {
         row.focused = focused;
         let mut normal = Buffer::empty(area);
-        render_agent_row(&mut normal, area, &row, &config, (false, None), true);
+        render_agent_row(&mut normal, area, &row, &config, (0, None), true);
         let mut marked = Buffer::empty(area);
-        render_agent_row(&mut marked, area, &row, &config, (true, None), true);
+        render_agent_row(&mut marked, area, &row, &config, (2, None), true);
         let start = (0..area.width)
             .find(|&x| normal[(x, 0)].symbol() == "c")
             .unwrap();
@@ -644,9 +691,20 @@ fn compacted_name_keeps_status_focus_and_agent_type() {
             assert_ne!(normal[(x, 0)].fg, config.palette.red);
             normal[(x, 0)].set_fg(config.palette.red);
         }
-        assert_eq!(marked, normal);
+        let line = |b: &Buffer| {
+            (0..area.width)
+                .map(|x| b[(x, 1)].symbol())
+                .collect::<String>()
+        };
+        assert_eq!(line(&normal).trim(), "codex");
+        assert_eq!(line(&marked).trim(), "codex ×2");
+        for x in 0..area.width {
+            assert_eq!(normal[(x, 0)], marked[(x, 0)]);
+            assert_eq!(normal[(x, 1)].bg, marked[(x, 1)].bg);
+        }
     }
 
+    row.project_icon = Some('♫');
     for (width, name, used, expected) in [
         (24, "client2", 0, "client2 0%"),
         (25, "client2", 43, "client2 43%"),
@@ -655,9 +713,27 @@ fn compacted_name_keeps_status_focus_and_agent_type() {
         row.rows[0][1] = token(Kind::Tab(name.into()));
         let area = Rect::new(0, 0, width, 2);
         let mut buffer = Buffer::empty(area);
-        render_agent_row(&mut buffer, area, &row, &config, (true, Some(used)), true);
+        render_agent_row(&mut buffer, area, &row, &config, (12, Some(used)), true);
         let text: String = (0..width).map(|x| buffer[(x, 0)].symbol()).collect();
+        assert_eq!(buffer[(3, 0)].symbol(), "♫");
+        assert_eq!(buffer[(5, 1)].symbol(), "c");
+        let agent: String = (0..width).map(|x| buffer[(x, 1)].symbol()).collect();
+        assert_eq!(agent.trim(), "codex ×12");
         assert!(text.trim_end().ends_with(expected), "{text}");
         assert!(text.ends_with("   "));
     }
+
+    let mut buffer = Buffer::empty(area);
+    row.rows = vec![vec![token(Kind::Tab("demo".into()))]];
+    render_agent_row(&mut buffer, area, &row, &config, (1, Some(43)), true);
+    let text: String = (0..area.width).map(|x| buffer[(x, 0)].symbol()).collect();
+    assert_eq!(text.trim(), "demo 43% ×1");
+    assert!(text.ends_with("   "));
+
+    row.rows = vec![vec![token(Kind::Agent("claude".into()))]];
+    let narrow = Rect::new(0, 0, 12, 1);
+    let mut buffer = Buffer::empty(narrow);
+    render_agent_row(&mut buffer, narrow, &row, &config, (12, None), true);
+    let text: String = (0..narrow.width).map(|x| buffer[(x, 0)].symbol()).collect();
+    assert!(text.ends_with(" ×12   "), "{text}");
 }
